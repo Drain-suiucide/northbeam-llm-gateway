@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --extra dev ruff check .
+      - run: uv run --extra dev mypy app scripts
+      - run: uv run --extra dev pytest
+      - run: uv run --extra dev python scripts/evaluate.py
+      - name: Validate JSON fixtures
+        run: python -c "import json; [json.loads(line) for line in open('evals/requests.jsonl')]"

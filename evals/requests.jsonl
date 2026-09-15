@@ -1,0 +1,6 @@
+{"id":"classify-01","project":"support-triage","task":"classify","prompt":"Classify a support message","quality_floor":0.78,"expected_model":"swift-eu"}
+{"id":"classify-02","project":"support-triage","task":"classify","prompt":"Classify a complaint","quality_floor":0.78,"expected_model":"swift-eu"}
+{"id":"extract-pii-03","project":"invoice-automation","task":"extract","prompt":"Extract invoice owner anna@example.com","expected_region":"EU"}
+{"id":"answer-04","project":"knowledge-assistant","task":"answer","prompt":"Answer current shipping policy","quality_floor":0.9,"expected_model":"atlas-eu"}
+{"id":"summarize-05","project":"support-triage","task":"summarize","prompt":"Summarize this ticket","quality_floor":0.78,"expected_model":"swift-eu"}
+{"id":"failure-06","project":"knowledge-assistant","task":"answer","prompt":"Answer with provider failure","simulate_provider_failure":true,"expected_model":"atlas-eu"}

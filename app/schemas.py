@@ -1,0 +1,52 @@
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class TaskType(StrEnum):
+    classify = "classify"
+    extract = "extract"
+    answer = "answer"
+    summarize = "summarize"
+
+
+class GatewayRequest(BaseModel):
+    project: str = Field(min_length=2, max_length=80)
+    user_id: str = Field(min_length=2, max_length=120)
+    task: TaskType
+    prompt: str = Field(min_length=2, max_length=20_000)
+    contains_pii: bool | None = None
+    quality_floor: float = Field(default=0.8, ge=0, le=1)
+    simulate_provider_failure: bool = False
+
+
+class GatewayResponse(BaseModel):
+    request_id: str
+    answer: str
+    model: str
+    provider_region: str
+    route_reason: str
+    cache_hit: bool
+    fallback_used: bool
+    pii_detected: bool
+    redacted_prompt: str
+    estimated_cost_cents: float
+    latency_ms: int
+    budget_remaining_cents: float
+    trace: list[str]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"]
+    mode: str
+    configured_models: int
+
+
+class DashboardStats(BaseModel):
+    requests_today: int
+    cost_today_cents: float
+    cache_hit_rate: float
+    fallback_rate: float
+    pii_redactions: int
+    budget_remaining_cents: float

@@ -1,0 +1,7 @@
+{
+  "models": [
+    {"id": "swift-eu", "provider": "Northbeam Local", "region": "EU", "tier": "economy", "input_per_1m": 0.15, "output_per_1m": 0.60, "p95_ms": 420, "quality": 0.78},
+    {"id": "atlas-eu", "provider": "Northbeam Cloud EU", "region": "EU", "tier": "quality", "input_per_1m": 2.50, "output_per_1m": 10.00, "p95_ms": 980, "quality": 0.94},
+    {"id": "atlas-global", "provider": "Northbeam Cloud Global", "region": "GLOBAL", "tier": "quality", "input_per_1m": 2.00, "output_per_1m": 8.00, "p95_ms": 740, "quality": 0.94}
+  ]
+}
