@@ -140,7 +140,7 @@
     <h2>API keys</h2>
     <div id="pairing" hidden>
       <p>Run <code>uv run python -m app.access</code> in the project folder or <code>docker compose exec gateway python -m app.access</code> for Docker. Enter the one-time code within five minutes.</p>
-      <p>Pairing replaces the previous owner session and requires keys for external clients.</p>
+      <p>Pairing replaces the previous owner session. External clients need their own keys.</p>
       <form id="pair"><label>One-time code<input type="password" autocomplete="off" required></label><button>Pair browser</button></form>
     </div>
     <div id="owner" hidden>

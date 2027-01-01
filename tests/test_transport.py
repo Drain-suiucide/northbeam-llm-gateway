@@ -6,6 +6,7 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
+from app import access
 from app.main import app
 from app.transport import deliver
 
@@ -14,6 +15,7 @@ class TransportTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
+
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         database = patch("app.journal.DB", Path(directory.name) / "test.sqlite3")
@@ -82,12 +84,15 @@ class TransportTests(unittest.TestCase):
                     if mode == "stall":
                         with patch.dict(os.environ, NORTHBEAM_TEST_PORTS=",".join(map(str, ports))):
                             async with httpx.AsyncClient(
-                                transport=httpx.ASGITransport(app=app), base_url="http://test"
+                                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
                             ) as client:
+                                await client.post("/access/pair", json={"code": access.pair_code()})
                                 r = await client.post("/v1/transport-check")
                                 self.assertEqual(r.json()["state"], "outcome_unknown")
                                 self.assertEqual(seen, [2, 0])
 
     def test_disabled(self):
         with patch.dict(os.environ, NORTHBEAM_TEST_PORTS=""):
-            self.assertEqual(TestClient(app).post("/v1/transport-check").status_code, 503)
+            client = TestClient(app, base_url="http://127.0.0.1")
+            client.post("/access/pair", json={"code": access.pair_code()})
+            self.assertEqual(client.post("/v1/transport-check").status_code, 503)

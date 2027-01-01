@@ -3,6 +3,7 @@ import json
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
+from threading import Lock
 from time import perf_counter
 from uuid import uuid4
 
@@ -12,6 +13,14 @@ from app.schemas import ChatInput, ChatRequest, GatewayRequest, GatewayResponse,
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS = json.loads((BASE_DIR / "config/models.json").read_text(encoding="utf-8"))["models"]
 CACHE: dict[str, GatewayResponse] = {}
+_CACHE_LOCK = Lock()
+
+
+def remember(key: str, response: GatewayResponse) -> None:
+    with _CACHE_LOCK:
+        if len(CACHE) >= 256 and key not in CACHE:
+            del CACHE[next(iter(CACHE))]
+        CACHE[key] = response
 
 
 @dataclass(frozen=True)
@@ -19,14 +28,6 @@ class Route:
     model: dict[str, object]
     reason: str
     pii: bool
-
-
-def detect_pii(prompt: str) -> bool:
-    return bool(
-        re.search(
-            r"[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d[\d ()-]{7,}|\b[A-Z]{2}\d{2}[A-Z0-9]{10,}\b", prompt
-        )
-    )
 
 
 def redact(prompt: str) -> tuple[str, bool]:
@@ -92,8 +93,8 @@ class LocalPlan:
 
 def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
     started = perf_counter()
-    pii = payload.contains_pii if payload.contains_pii is not None else detect_pii(payload.prompt)
     safe_prompt, redacted = redact(payload.prompt)
+    pii = bool(payload.contains_pii or redacted)
     inference: str | ChatInput = safe_prompt
     if isinstance(payload, ChatRequest):
         messages = []
@@ -115,6 +116,7 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
     key = hashlib.sha256(
         json.dumps(
             [
+                payload._principal,
                 payload.model,
                 selected,
                 payload.project,
@@ -126,8 +128,8 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
             ]
         ).encode()
     ).hexdigest()
-    if key in CACHE and not payload.simulate_provider_failure:
-        original = CACHE[key]
+    original = CACHE.get(key)
+    if original is not None and not payload.simulate_provider_failure:
         cached = original.model_copy(
             update={
                 "request_id": str(uuid4()),
@@ -180,7 +182,7 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
         trace=trace,
     )
     if not fallback:
-        CACHE[key] = response
+        remember(key, response)
     return journal.record(payload, response)
 
 
@@ -221,7 +223,7 @@ def finish(plan: LocalPlan, answer: str, usage: Usage | None = None) -> GatewayR
     )
     result = journal.record(payload, local)
     if not plan.failed:
-        CACHE[plan.key] = result
+        remember(plan.key, result)
     return result
 
 

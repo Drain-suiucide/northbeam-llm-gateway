@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class TaskType(StrEnum):
@@ -12,6 +12,7 @@ class TaskType(StrEnum):
 
 
 class GatewayRequest(BaseModel):
+    _principal: str = PrivateAttr(default='owner')
     project: str = Field(min_length=2, max_length=80)
     user_id: str = Field(min_length=2, max_length=120)
     task: TaskType

@@ -3,17 +3,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import journal
+from app import access, journal
 from app.gateway import CACHE
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 
 
 @pytest.fixture(autouse=True)
 def reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "DB", tmp_path / "test.sqlite3")
     CACHE.clear()
+    assert client.post("/access/pair", json={"code":access.pair_code()}).status_code == 200
 
 
 def test_health_and_dashboard() -> None:

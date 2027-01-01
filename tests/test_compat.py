@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import journal, ollama
+from app import access, journal, ollama
 from app.gateway import CACHE
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 url = "/v1/chat/completions"
 small, large = ollama.MODELS
 
@@ -18,6 +18,7 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "DB", tmp_path / "test.sqlite3")
     monkeypatch.setattr(ollama, "available", lambda: [small, large])
     CACHE.clear()
+    assert client.post("/access/pair", json={"code":access.pair_code()}).status_code == 200
 
 
 def test_completion_context_and_options(monkeypatch):

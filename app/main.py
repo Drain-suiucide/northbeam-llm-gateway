@@ -4,18 +4,19 @@ from contextlib import aclosing
 from pathlib import Path
 from time import perf_counter
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import access, compat, journal, ollama, rules
 from app.gateway import MODELS, execute, finish, prepare, stats
 from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse, Usage
 
-app = FastAPI(
-    title="Northbeam LLM Gateway", version="0.1.0", dependencies=[Depends(access.authorize)]
-)
+app = FastAPI(title="Northbeam LLM Gateway", version="0.1.0", docs_url=None, redoc_url=None)
+app.add_middleware(access.Guard)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 app.include_router(access.router)
 BASE_DIR = Path(__file__).resolve().parent.parent
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")
@@ -24,6 +25,11 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="s
 @app.get("/", include_in_schema=False)
 def dashboard() -> FileResponse:
     return FileResponse(BASE_DIR / "app" / "static" / "index.html")
+
+
+@app.get("/docs", include_in_schema=False)
+def local_docs() -> FileResponse:
+    return FileResponse(BASE_DIR / "app" / "static" / "docs.html")
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -49,9 +55,10 @@ def save_routing(settings: rules.Rules) -> rules.Rules:
 
 
 @app.post("/v1/chat/completions", response_model=None)
-async def completion(payload: compat.Completion | GatewayRequest):
+async def completion(payload: compat.Completion | GatewayRequest, http: Request):
     chat = isinstance(payload, compat.Completion)
     request = payload.request() if isinstance(payload, compat.Completion) else payload
+    request._principal = getattr(http.state, "client_id", "owner")
     if request.model != "demo" and request.simulate_provider_failure:
         raise HTTPException(422, "Failure simulation requires demo mode.")
     try:
@@ -110,7 +117,8 @@ def history() -> list[dict[str, object]]:
 
 
 @app.post("/v1/chat/stream", response_class=StreamingResponse)
-async def stream_completion(payload: GatewayRequest) -> StreamingResponse:
+async def stream_completion(payload: GatewayRequest, http: Request) -> StreamingResponse:
+    payload._principal = getattr(http.state, "client_id", "owner")
     if payload.model == "demo" or payload.simulate_provider_failure:
         raise HTTPException(422, "Streaming requires a local model.")
     try:

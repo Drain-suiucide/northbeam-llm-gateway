@@ -8,6 +8,10 @@ from time import time
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import journal
 
@@ -39,13 +43,12 @@ def authorize(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin and origin != str(request.base_url).rstrip("/"):
         raise HTTPException(403, "Use the gateway origin.")
-    if not path.startswith("/v1/"):
+    if path in {"/health", "/", "/access/pair", "/openapi.json", "/docs"} or path.startswith(
+        "/static/"
+    ):
         return
     header = request.headers.get("authorization", "")
     with closing(journal.connect()) as db:
-        enabled = db.execute("SELECT 1 FROM credentials WHERE kind='owner'").fetchone()
-        if not enabled and not path.startswith("/v1/keys"):
-            return
         if not header:
             session = request.cookies.get(cookie(request), "")
             if db.execute(
@@ -54,15 +57,53 @@ def authorize(request: Request) -> None:
             ).fetchone():
                 return
         if path in CLIENT_PATHS and header.lower().startswith("bearer "):
-            if db.execute(
-                "SELECT 1 FROM credentials WHERE hash=? AND kind='client'", (digest(header[7:]),)
-            ).fetchone():
+            identity = db.execute(
+                "SELECT id FROM credentials WHERE hash=? AND kind='client'", (digest(header[7:]),)
+            ).fetchone()
+            if identity:
+                request.state.client_id = identity["id"]
                 return
     raise HTTPException(
         401,
         "A valid Northbeam key or owner session is required.",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+class Guard:
+    """Check access before parsing request bodies. Keep streaming responses unbuffered."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+
+        async def protected_send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store"
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["X-Frame-Options"] = "DENY"
+                headers["Referrer-Policy"] = "no-referrer"
+                headers["Content-Security-Policy"] = (
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                    "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+                )
+            await send(message)
+
+        try:
+            await run_in_threadpool(authorize, request)
+        except HTTPException as error:
+            response = JSONResponse(
+                {"detail": error.detail}, status_code=error.status_code, headers=error.headers
+            )
+            await response(scope, receive, protected_send)
+            return
+        await self.app(scope, receive, protected_send)
 
 
 class Pair(BaseModel):

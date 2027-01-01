@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient
 
-from app import journal
+from app import access, journal
 from app.gateway import CACHE
 from app.main import app
 
@@ -14,7 +14,8 @@ from app.main import app
 def main() -> None:
     journal.DB = Path("reports/evaluation.sqlite3")
     journal.DB.parent.mkdir(exist_ok=True)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
+    client.post("/access/pair", json={"code":access.pair_code()}).raise_for_status()
     passed = 0
     rows = []
     for line in Path("evals/requests.jsonl").read_text(encoding="utf-8").splitlines():

@@ -7,6 +7,10 @@ services:
       NORTHBEAM_OLLAMA_HOST: host.docker.internal
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - gateway-data:/data
 volumes:
