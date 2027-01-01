@@ -9,7 +9,7 @@ Semantic cache can return a plausible answer to a similar but materially differe
 
 ## Decision
 
-The portfolio demo uses an exact SHA-256 cache over project, task, safe prompt, and quality floor. Any future semantic cache must be opt-in, domain-scoped, and evaluated for false reuse.
+The gateway hashes the authenticated client ID, requested and selected models, project, user ID, task, redacted input, inference options, quality floor and PII flag. A single process holds up to 256 entries. A new client key starts a separate cache namespace. Any future semantic cache must be opt-in, domain-scoped, and evaluated for false reuse.
 
 ## Consequences
 
