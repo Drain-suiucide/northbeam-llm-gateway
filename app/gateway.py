@@ -59,7 +59,19 @@ def _cost(model: dict[str, object], prompt: str) -> float:
     ) * 100
 
 
-def execute(payload: GatewayRequest) -> GatewayResponse:
+@dataclass(frozen=True)
+class LocalPlan:
+    payload: GatewayRequest
+    selected: str
+    safe_prompt: str
+    reason: str
+    key: str
+    started: float
+    pii: bool
+    redacted: bool
+
+
+def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
     started = perf_counter()
     pii = payload.contains_pii if payload.contains_pii is not None else detect_pii(payload.prompt)
     safe_prompt, redacted = redact(payload.prompt)
@@ -99,30 +111,7 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
     if payload.model != "demo":
         if payload.simulate_provider_failure:
             raise ValueError("Failure simulation requires demo mode.")
-        answer = ollama.chat(selected, payload.task, safe_prompt)
-        local = GatewayResponse(
-            request_id=str(uuid4()),
-            answer=answer,
-            model=selected,
-            provider_region="LOCAL",
-            route_reason=reason,
-            cache_hit=False,
-            fallback_used=False,
-            pii_detected=pii,
-            redacted_prompt=safe_prompt,
-            estimated_cost_cents=0,
-            latency_ms=round((perf_counter() - started) * 1000),
-            budget_remaining_cents=0,
-            trace=[
-                "policy:inspect_task",
-                "redaction:applied" if redacted else "redaction:unchanged",
-                "selection:auto" if payload.model == "auto" else "selection:manual",
-                f"ollama:{selected}",
-                "generation:complete",
-            ],
-        )
-        CACHE[key] = local
-        return journal.record(payload, local)
+        return LocalPlan(payload, selected, safe_prompt, reason, key, started, pii, redacted)
     route = choose_route(payload, pii)
     trace = [
         "policy:inspect_task",
@@ -161,3 +150,42 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
 
 def stats() -> dict[str, int | float]:
     return journal.today()
+
+
+def finish(plan: LocalPlan, answer: str) -> GatewayResponse:
+    payload = plan.payload
+    selected, reason = plan.selected, plan.reason
+    pii, redacted = plan.pii, plan.redacted
+    safe_prompt, started = plan.safe_prompt, plan.started
+    local = GatewayResponse(
+        request_id=str(uuid4()),
+        answer=answer,
+        model=selected,
+        provider_region="LOCAL",
+        route_reason=reason,
+        cache_hit=False,
+        fallback_used=False,
+        pii_detected=pii,
+        redacted_prompt=safe_prompt,
+        estimated_cost_cents=0,
+        latency_ms=round((perf_counter() - started) * 1000),
+        budget_remaining_cents=0,
+        trace=[
+            "policy:inspect_task",
+            "redaction:applied" if redacted else "redaction:unchanged",
+            "selection:auto" if payload.model == "auto" else "selection:manual",
+            f"ollama:{selected}",
+            "generation:complete",
+        ],
+    )
+    result = journal.record(payload, local)
+    CACHE[plan.key] = result
+    return result
+
+
+def execute(payload: GatewayRequest) -> GatewayResponse:
+    plan = prepare(payload)
+    if isinstance(plan, GatewayResponse):
+        return plan
+    answer = ollama.chat(plan.selected, payload.task, plan.safe_prompt)
+    return finish(plan, answer)

@@ -38,25 +38,60 @@ async function refresh() {
   }
 }
 
+const stopButton = $('#stop');
+let active;
+stopButton.onclick = () => active?.abort();
+
+async function readStream(response) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  const answer = $('#answer');
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) throw Error('Connection interrupted.');
+      const lines = (buffer + value).split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.error) throw Error(event.error);
+        if (event.result) return event.result;
+        if (event.model) {
+          $('#model').textContent = event.model;
+          $('#reason').textContent = event.reason;
+          $('#region').textContent = 'LOCAL';
+        }
+        if (event.delta) answer.append(event.delta);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 $('form').onsubmit = async event => {
   event.preventDefault();
+  if (active) return;
+  const controller = new AbortController();
+  active = controller;
+  const local = engine.value !== 'demo';
   const button = $('#send');
+  const focused = document.activeElement === button;
   button.disabled = true;
   engine.disabled = true;
-  button.textContent = 'Routing…';
+  button.hidden = local;
+  stopButton.hidden = !local;
+  if (local && focused) stopButton.focus({preventScroll: true});
+  if (!local) button.textContent = 'Routing...';
   $('#extra').hidden = true;
   for (const item of document.querySelectorAll('.result dd')) item.textContent = '—';
   $('#decision').textContent = 'Routing…';
   $('#answer').textContent = '';
   const task = $('#task').value;
-  if (engine.value !== 'demo') {
-    $('#decision').textContent = 'Generating locally...';
-    $('#answer').textContent = engine.value === 'auto'
-      ? 'Selecting a local model and generating the answer.'
-      : 'Ollama may take a moment to load ' + engine.value + '.';
-  }
+  if (local) $('#decision').textContent = 'Generating locally...';
   try {
-    const response = await fetch('/v1/chat/completions', {
+    const response = await fetch(local ? '/v1/chat/stream' : '/v1/chat/completions', {
+      signal: controller.signal,
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
         model: engine.value, project: $('#project').value, user_id: 'demo-user', task,
@@ -65,12 +100,13 @@ $('form').onsubmit = async event => {
         simulate_provider_failure: $('#failure').checked
       })
     });
-    const data = await response.json();
     if (!response.ok) {
+      const data = await response.json();
       $('#decision').textContent = 'Request declined';
       $('#answer').textContent = typeof data.detail === 'string' ? data.detail : 'Check the project name and prompt.';
       return;
     }
+    const data = local ? await readStream(response) : await response.json();
     $('#decision').textContent = data.cache_hit ? 'Exact cache hit' :
       data.fallback_used ? 'Fallback activated' : 'Request routed';
     $('#answer').textContent = data.answer;
@@ -88,11 +124,22 @@ $('form').onsubmit = async event => {
     $('#extra').hidden = false;
     refresh();
     if (!$('#activity').hidden) loadHistory();
-  } catch {
-    $('#decision').textContent = 'Gateway unavailable';
-    $('#answer').textContent = 'Check the connection before retrying.';
+  } catch (error) {
+    const stopped = controller.signal.aborted;
+    $('#decision').textContent = stopped ? 'Generation stopped' : 'Request interrupted';
+    const answer = $('#answer');
+    if (!answer.textContent) {
+      answer.textContent = stopped ? 'Stopped before the first word.' : error.message;
+    } else if (!stopped) {
+      answer.append('\n\n' + error.message);
+    }
   } finally {
+    active = null;
+    const restoreFocus = document.activeElement === stopButton;
+    stopButton.hidden = true;
+    button.hidden = false;
     button.disabled = false;
+    if (restoreFocus) button.focus({preventScroll: true});
     engine.disabled = false;
     button.textContent = 'Route request';
   }

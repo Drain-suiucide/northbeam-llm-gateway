@@ -138,3 +138,6 @@ summary span:nth-child(7):before{content:"Cost "}
 .engine{display:block;margin-top:24px}
 .checks label[hidden]{display:none}
 #answer{white-space:pre-wrap}
+#stop{width:100%;text-align:left;background:transparent;color:var(--wine);box-shadow:none}
+#stop:after{content:"";float:right;width:12px;height:12px;margin-top:7px;background:currentColor}
+#stop:hover{color:white;background:var(--wine)}

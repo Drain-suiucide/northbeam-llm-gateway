@@ -1,6 +1,8 @@
 """Only locally installed, explicitly allowed Ollama models."""
 
+import json
 import re
+from collections.abc import AsyncGenerator
 
 import httpx
 
@@ -24,12 +26,12 @@ def available() -> list[str]:
         return []
 
 
-def chat(model: str, task: TaskType, prompt: str) -> str:
+def request_body(model: str, task: TaskType, prompt: str, stream: bool) -> dict[str, object]:
     if model not in MODELS:
         raise LocalError("Unsupported local model.")
-    body = {
+    return {
         "model": model,
-        "stream": False,
+        "stream": stream,
         "messages": [
             {
                 "role": "system",
@@ -40,6 +42,10 @@ def chat(model: str, task: TaskType, prompt: str) -> str:
         "options": {"num_ctx": 4096, "num_predict": 512},
         "keep_alive": "2m",
     }
+
+
+def chat(model: str, task: TaskType, prompt: str) -> str:
+    body = request_body(model, task, prompt, False)
     try:
         response = httpx.post(
             f"{URL}/chat", json=body, timeout=httpx.Timeout(180, connect=3), trust_env=False
@@ -88,3 +94,29 @@ def choose(task: TaskType, prompt: str) -> tuple[str, str]:
     if len(prompt.strip()) >= limit:
         return large, f"Auto: long {task.value} input ({limit}+ characters)."
     return small, f"Auto: short {task.value} task with no complex instructions."
+
+
+async def stream_chat(model: str, task: TaskType, prompt: str) -> AsyncGenerator[str, None]:
+    body = request_body(model, task, prompt, True)
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(180, connect=3), trust_env=False
+        ) as client:
+            async with client.stream("POST", f"{URL}/chat", json=body) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if not isinstance(event, dict) or "error" in event:
+                        raise ValueError
+                    content = event["message"]["content"]
+                    if not isinstance(content, str):
+                        raise ValueError
+                    if content:
+                        yield content
+                    if event.get("done") is True:
+                        return
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise LocalError("Generation failed. Check Ollama and available memory.") from exc
+    raise LocalError("Ollama closed the connection before completing the answer.")

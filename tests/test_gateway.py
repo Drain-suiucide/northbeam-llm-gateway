@@ -135,3 +135,44 @@ def test_auto_and_manual_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert single["model"] == small and not single["cache_hit"]
     installed.clear()
     assert send(prompt).status_code == 503
+
+
+def test_stream_and_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from app import ollama
+
+    async def stream(model, task, prompt):
+        assert prompt == "Write to <EMAIL>"
+        yield "Добрый"
+        yield " день!"
+
+    monkeypatch.setattr(ollama, "stream_chat", stream)
+    data = dict(project="mail", user_id="test", task="answer", prompt="Write to test@example.com",
+                model="llama3.2:3b")
+    url = "/v1/chat/stream"
+    response = client.post(url, json=data)
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    frames = [json.loads(line) for line in response.iter_lines()]
+    assert frames[0]["model"] == data["model"]
+    assert [f["delta"] for f in frames[1:-1]] == ["Добрый", " день!"]
+    assert frames[-1]["result"]["answer"] == "Добрый день!"
+    assert client.post(url, json=data).json()["result"]["cache_hit"]
+    assert len(journal.recent()) == 2
+    assert client.post(url, json=data | {"model": "demo"}).status_code == 422
+
+
+def test_stream_error_discards_partial_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from app import ollama
+
+    async def stream(*args):
+        yield "unfinished"
+        raise ollama.LocalError("Connection lost")
+
+    monkeypatch.setattr(ollama, "stream_chat", stream)
+    data = dict(project="mail", user_id="test", task="answer", prompt="Hello", model="llama3.1:8b")
+    response = client.post("/v1/chat/stream", json=data)
+    assert json.loads(response.text.splitlines()[-1]) == {"error": "Connection lost"}
+    assert not CACHE and not journal.recent()

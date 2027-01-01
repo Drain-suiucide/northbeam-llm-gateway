@@ -1,11 +1,15 @@
+import json
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from app import journal, ollama
-from app.gateway import MODELS, execute, stats
+from app.gateway import MODELS, execute, finish, prepare, stats
 from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse
 
 app = FastAPI(title="Northbeam LLM Gateway", version="0.1.0")
@@ -20,7 +24,9 @@ def dashboard() -> FileResponse:
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok", mode="demo + optional local Ollama", configured_models=len(MODELS))
+    return HealthResponse(
+        status="ok", mode="demo + optional local Ollama", configured_models=len(MODELS)
+    )
 
 
 @app.post("/v1/chat/completions", response_model=GatewayResponse)
@@ -71,3 +77,45 @@ async def transport_check() -> dict[str, object]:
 @app.get("/v1/history")
 def history() -> list[dict[str, object]]:
     return journal.recent()
+
+
+def frame(**data: object) -> str:
+    return json.dumps(data, ensure_ascii=False) + "\n"
+
+
+@app.post("/v1/chat/stream", response_class=StreamingResponse)
+async def stream_completion(payload: GatewayRequest) -> StreamingResponse:
+    if payload.model == "demo" or payload.simulate_provider_failure:
+        raise HTTPException(422, "Streaming requires a local model.")
+    try:
+        plan = await run_in_threadpool(prepare, payload)
+    except ollama.LocalError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+    async def events() -> AsyncIterator[str]:
+        if isinstance(plan, GatewayResponse):
+            yield frame(result=plan.model_dump())
+            return
+        yield frame(model=plan.selected, reason=plan.reason)
+        parts = []
+        try:
+            async with aclosing(
+                ollama.stream_chat(plan.selected, payload.task, plan.safe_prompt)
+            ) as stream:
+                async for text in stream:
+                    parts.append(text)
+                    yield frame(delta=text)
+            answer = "".join(parts).strip()
+            if not answer:
+                raise ollama.LocalError("Ollama returned an empty answer.")
+        except ollama.LocalError as exc:
+            yield frame(error=str(exc))
+            return
+        result = await run_in_threadpool(finish, plan, answer)
+        yield frame(result=result.model_dump())
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

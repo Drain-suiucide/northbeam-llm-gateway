@@ -48,9 +48,10 @@
         <label><input id="failure" type="checkbox"> Simulate provider failure</label>
       </div>
       <button id="send" disabled>Route request</button>
+      <button id="stop" type="button" hidden>Stop generation</button>
     </form>
-    <section class="result" aria-live="polite">
-      <h2 id="decision">Routing decision</h2>
+    <section class="result">
+      <h2 id="decision" role="status">Routing decision</h2>
       <p id="answer">Send a test request to see which model the gateway selects and why.</p>
       <dl>
         <dt>Model</dt><dd id="model">—</dd>

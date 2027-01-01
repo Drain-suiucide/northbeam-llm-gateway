@@ -123,3 +123,14 @@ context and limits generation to 512 tokens. Long prompts may be truncated.
 LOCAL identifies the host, without a geographic residency guarantee.
 Local rows show measured latency and zero provider fees. The dashboard also
 includes simulated costs from demo requests. Keep both services on loopback.
+
+## Streaming and cancellation
+
+The router streams local responses in Auto and manual modes. **Stop generation**
+disconnects the upstream request and leaves the partial text visible until the next
+submission. Only completed generations enter the cache and journal.
+
+Clients can POST the same local request body to `/v1/chat/stream` and read newline-delimited
+JSON. A fresh generation sends model and reason, then delta frames, followed by a result.
+Cache hits send one result. A terminal error frame or a missing result means the response
+is incomplete. Close the stream to cancel. Simulation continues to use `/v1/chat/completions`.
