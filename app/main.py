@@ -1,14 +1,14 @@
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from app import journal, ollama
+from app import compat, journal, ollama, rules
 from app.gateway import MODELS, execute, finish, prepare, stats
 from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse
 
@@ -29,13 +29,37 @@ def health() -> HealthResponse:
     )
 
 
-@app.post("/v1/chat/completions", response_model=GatewayResponse)
-def completion(payload: GatewayRequest) -> GatewayResponse:
-    if payload.model != "demo" and payload.simulate_provider_failure:
+@app.get("/v1/models")
+def list_models() -> dict:
+    return compat.models(ollama.available())
+
+
+@app.get("/v1/routing")
+def routing() -> rules.Rules:
+    return rules.load()
+
+
+@app.put("/v1/routing")
+def save_routing(settings: rules.Rules) -> rules.Rules:
+    return rules.save(settings)
+
+
+@app.post("/v1/chat/completions", response_model=None)
+async def completion(payload: compat.Completion | GatewayRequest):
+    chat = isinstance(payload, compat.Completion)
+    request = payload.request() if isinstance(payload, compat.Completion) else payload
+    if request.model != "demo" and request.simulate_provider_failure:
         raise HTTPException(422, "Failure simulation requires demo mode.")
     try:
-        return execute(payload)
+        if isinstance(payload, compat.Completion) and payload.stream:
+            return await stream_response(request, True)
+        result = await run_in_threadpool(execute, request)
+        return compat.completion(result) if chat else result
     except ollama.LocalError as exc:
+        if chat:
+            return JSONResponse(
+                {"error": {"message": str(exc), "type": "server_error"}}, status_code=503
+            )
         raise HTTPException(503, str(exc)) from exc
 
 
@@ -79,39 +103,39 @@ def history() -> list[dict[str, object]]:
     return journal.recent()
 
 
-def frame(**data: object) -> str:
-    return json.dumps(data, ensure_ascii=False) + "\n"
-
-
 @app.post("/v1/chat/stream", response_class=StreamingResponse)
 async def stream_completion(payload: GatewayRequest) -> StreamingResponse:
     if payload.model == "demo" or payload.simulate_provider_failure:
         raise HTTPException(422, "Streaming requires a local model.")
     try:
-        plan = await run_in_threadpool(prepare, payload)
+        return await stream_response(payload, False)
     except ollama.LocalError as exc:
         raise HTTPException(503, str(exc)) from exc
 
-    async def events() -> AsyncIterator[str]:
+
+async def stream_response(payload: GatewayRequest, chat: bool) -> StreamingResponse:
+    plan = await run_in_threadpool(prepare, payload)
+
+    async def events() -> AsyncGenerator[dict, None]:
         if isinstance(plan, GatewayResponse):
-            yield frame(result=plan.model_dump())
+            yield dict(result=plan.model_dump())
             return
         attempt = plan
         try:
             while True:
-                yield frame(
+                yield dict(
                     model=attempt.selected, reason=attempt.reason, fallback=bool(attempt.failed)
                 )
                 parts: list[str] = []
                 try:
                     async with aclosing(
-                        ollama.stream_chat(attempt.selected, payload.task, attempt.safe_prompt)
+                        ollama.stream_chat(attempt.selected, payload.task, attempt.inference)
                     ) as stream:
                         async for text in stream:
                             if not text:
                                 continue
                             parts.append(text)
-                            yield frame(delta=text)
+                            yield dict(delta=text)
                     answer = "".join(parts).strip()
                     if not answer:
                         raise ollama.LocalError("Ollama returned an empty answer.")
@@ -121,13 +145,22 @@ async def stream_completion(payload: GatewayRequest) -> StreamingResponse:
                         raise
                     attempt = attempt.retry(exc)
         except ollama.LocalError as exc:
-            yield frame(error=str(exc))
+            yield dict(error=str(exc))
             return
         result = await run_in_threadpool(finish, attempt, answer)
-        yield frame(result=result.model_dump())
+        yield dict(result=result.model_dump())
+
+    async def encode() -> AsyncIterator[str]:
+        async with aclosing(events()) as source:
+            if chat:
+                async for packet in compat.sse(source):
+                    yield packet
+            else:
+                async for event in source:
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
 
     return StreamingResponse(
-        events(),
-        media_type="application/x-ndjson",
+        encode(),
+        media_type="text/event-stream" if chat else "application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

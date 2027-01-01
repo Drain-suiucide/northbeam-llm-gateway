@@ -6,6 +6,7 @@
   <title>Northbeam LLM Gateway</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/rules.js"></script>
   <script defer src="/static/activity.js"></script>
 </head>
 <body>
@@ -14,7 +15,7 @@
     <path fill="currentColor" d="M0 33 12 3h7L7 33zm11 0L23 3h4l10 30h-8l-5-16-6 16z"/>
   </svg>
   <strong>Northbeam</strong><span>LLM Gateway</span>
-  <nav><a href="#router">Router</a><a href="#activity">History &amp; analytics</a></nav>
+  <nav><a href="#router">Router</a><a href="#activity">History &amp; analytics</a><a href="#routing">Settings</a></nav>
   <a href="/docs">API docs ↗</a>
 </header>
 <main>
@@ -94,6 +95,45 @@
     <div class="columns"><span>Time (UTC)</span><span>Project</span><span>Task</span><span>Model</span><span>Route</span><span>Latency</span><span>Cost</span></div>
     <div id="rows"></div>
   </div>
+</article>
+<article id="routing" hidden>
+  <div class="summary"><h1>Routing settings</h1></div>
+  <form id="rules">
+    <fieldset disabled>
+      <section>
+        <h2>Model by task</h2>
+        <p>These preferences apply to Auto across this gateway. A manual selection always takes priority.</p>
+        <div class="fields">
+          <label>Classify<select name="classify"></select></label>
+          <label>Extract<select name="extract"></select></label>
+          <label>Answer<select name="answer"></select></label>
+          <label>Summarize<select name="summarize"></select></label>
+        </div>
+        <small id="installed"></small>
+      </section>
+      <section>
+        <h2>Automatic selection</h2>
+        <p>For tasks set to Auto, switch from 3B to 8B at these character counts after redaction.</p>
+        <div class="fields">
+          <label>Answer and extract<input type="number" name="brief_limit" min="1" max="20000" required></label>
+          <label>Classify and summarize<input type="number" name="long_limit" min="1" max="20000" required></label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" name="detect_complexity">Use 8B for reasoning, code or multiple questions</label>
+          <label><input type="checkbox" name="fallback">Try the other model if the first fails before replying</label>
+        </div>
+      </section>
+    </fieldset>
+    <div class="ruleActions">
+      <button id="saveRules" disabled>Save settings</button>
+      <button type="button" id="defaults" disabled>Restore defaults</button>
+      <span role="status" id="ruleStatus"></span>
+    </div>
+  </form>
+  <section class="transport"><h2>Chat Completions</h2>
+    <p>Use this base URL in your local client. Select <code>auto</code> to apply the Answer rule.</p>
+    <code id="baseUrl"></code>
+  </section>
 </article>
 <footer>Local inference and demo estimates<a href="https://github.com/Drain-suiucide/northbeam-llm-gateway">GitHub ↗</a></footer>
 </main>

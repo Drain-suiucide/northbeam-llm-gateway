@@ -147,14 +147,17 @@ $('#next').onclick = () => render(offset + size);
 
 function navigate() {
   const activity = location.hash === '#activity';
-  $('#router').hidden = activity;
+  const settings = location.hash === '#routing';
+  $('#routing').hidden = !settings;
+  $('#router').hidden = activity || settings;
   $('#activity').hidden = !activity;
   for (const link of document.querySelectorAll('nav a')) {
-    if (link.hash === (activity ? '#activity' : '#router')) link.setAttribute('aria-current','page');
+    if (link.hash === (settings ? '#routing' : activity ? '#activity' : '#router')) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  if (activity) loadHistory();
+  if (settings) loadRules();
+  else if (activity) loadHistory();
   else refresh();
 }
 window.addEventListener('hashchange', navigate);

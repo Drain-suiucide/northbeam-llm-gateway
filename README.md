@@ -1,49 +1,83 @@
 # Northbeam LLM Gateway
 
-> A policy-first LLM gateway that routes by task, privacy, residency, quality, cost, and reliability — with every decision observable.
+Northbeam routes text requests to local Ollama models or a deterministic simulator.
+The web UI shows the selected model, reason, latency and trace. The simulator models
+EU routing and pricing. Local inference does not assert geographic residency.
 
-**Status:** portfolio v0.1, local deterministic demo. The gateway uses synthetic model providers and configured pricing; it does not call external model APIs or claim real invoice savings.
+## Run with Docker Compose
 
-## The differentiator
+Install Docker with Compose and start Docker Desktop. In the repository root run
 
-Most gateways answer “which model should receive this request?” Northbeam asks a stricter question: **what is the safest and cheapest model this request is allowed to reach?**
+```bash
+docker compose up --build -d --wait
+```
 
-PII detection is a routing signal, not an afterthought. A prompt containing an email or IBAN is redacted before provider routing and can only use an EU-region model. Low-risk classification and summarization use the economy route. Higher quality requirements use the quality route. Provider failure escalates through a visible cascade. Exact cache hits are explicit, never semantic guesses.
+Open [the router](http://127.0.0.1:8040/) or [settings](http://127.0.0.1:8040/#routing).
+The image includes the gateway. Models run in Ollama on the host. For real answers,
+start Ollama and install at least one supported model on the host if needed.
 
-This creates a portfolio artifact around platform judgment: privacy, cost, quality, reliability, and telemetry are one policy decision.
+```bash
+ollama pull llama3.2:3b
+ollama pull llama3.1:8b
+```
 
-## Run the visual control plane
+Reload the page after installing a model. Check `GET /v1/local-models` if only
+Simulation appears. Compose connects to host.docker.internal on port 11434.
+On Linux the host service must accept connections from the Docker bridge.
+Keep access limited to the local machine and trusted bridge. Simulation works offline
+after the image is built. No external API key is required.
+
+Use `docker compose ps` to check health, `docker compose logs gateway` for logs and
+`docker compose down` to stop. The named volume gateway-data retains settings
+and history across rebuilds. It is separate from the native SQLite database.
+Set NORTHBEAM_PORT in the shell to change the published port.
+The server has no authentication. Leave the loopback binding in place.
+
+## Native development
 
 ```bash
 uv sync --extra dev
-uv run uvicorn app.main:app --reload --port 8040
+uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8040/`. Try the normal classification request, then add an email address or IBAN. The dashboard will show redaction and EU routing. Enable simulated provider failure to see the cascade to `atlas-eu`. Submit the same request twice to see exact-cache behavior.
+The native base URL is `http://127.0.0.1:8000/v1`. The examples below use Compose.
 
-## Architecture
+## Text Chat Completions
 
-```text
-OpenAI-style internal request
-          |
-          v
-PII detector + redactor -> residency policy
-          |
-          v
-Task classifier + quality floor
-          |
-          v
-Exact cache -> budget guard -> model route
-          |
-          +--> swift-eu (economy)
-          +--> atlas-eu (quality / EU)
-          +--> atlas-global (quality / non-PII only)
-          |
-          v
-Fallback + trace + cost accounting
+Use an OpenAI-compatible client pointed at the local gateway. With the Python
+`openai` package installed, try the following example.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8040/v1", api_key="local")
+print([model.id for model in client.models.list().data])
+messages = [{"role": "user", "content": "Compare RAM and disk in one sentence."}]
+for event in client.chat.completions.create(model="auto", messages=messages, stream=True):
+    print(event.choices[0].delta.content or "", end="", flush=True)
 ```
 
-The API exposes `POST /v1/chat/completions`, `GET /v1/dashboard`, and `GET /health`. The response includes the selected model, route reason, provider region, redacted prompt, estimated cost, latency, cache state, fallback state, remaining budget, and a decision trace.
+The dummy key satisfies the client library. Do not send a real provider key.
+`GET /v1/models` lists installed models and Auto when available.
+`POST /v1/chat/completions` accepts a model and text messages with user, assistant,
+system or developer roles. Developer messages map to system. The adapter redacts
+each turn and uses the latest user message for the Answer rule. Up to 20,000
+characters are accepted across the conversation. Context limits still apply.
+Supported options include stream (SSE), temperature, top_p, user, n=1 and either
+max_tokens or max_completion_tokens. Omit stream for a JSON response.
+Tools, multimodal content, token usage reporting and the Responses API are outside
+this subset. The native prompt-based payload still returns Northbeam telemetry.
+
+## Auto routing settings
+
+Settings apply to all clients of this gateway instance. Select a preferred model per
+task, or leave Auto to use length thresholds and optional complexity detection.
+Enabling fallback allows one other installed model when a preference is unavailable
+or fails before any output. Manual requests always stay pinned. Save to apply to
+new requests. Restore defaults fills the form and requires Save to persist.
+`GET /v1/routing` reads the settings. Send the full edited JSON to `PUT /v1/routing`
+to replace them. Omitted fields take their defaults.
+
 
 ## Quality gate
 
@@ -54,7 +88,7 @@ uv run pytest
 uv run python scripts/evaluate.py
 ```
 
-The project has six policy tests and a six-case cost-quality regression set covering economy routing, PII masking, EU residency, exact cache, provider cascade, and non-negative budgets.
+The project includes API and routing tests plus a six-case cost-quality regression set covering economy routing, PII masking, EU residency, exact cache, provider cascade, and non-negative budgets.
 
 ## Build vs buy
 
@@ -62,7 +96,7 @@ A production team may use LiteLLM or another established gateway for provider co
 
 ## Production upgrade path
 
-Add Redis for distributed rate limits and circuit breakers, PostgreSQL for durable usage accounting, OpenTelemetry plus Langfuse/Phoenix for traces, a real tokenizer for token-based cost, provider-specific EU endpoints, secret management, signed project budgets, and a streaming-compatible OpenAI API adapter. Semantic caching should remain opt-in because a similar prompt can have a materially different answer.
+Add Redis for distributed rate limits and circuit breakers, PostgreSQL for durable usage accounting, OpenTelemetry plus Langfuse/Phoenix for traces, a real tokenizer for token-based cost, provider-specific EU endpoints, secret management, and signed project budgets. Semantic caching should remain opt-in because a similar prompt can have a materially different answer.
 
 The remote MCP boundary, if used by Projects 1–4, should follow the current OAuth 2.1 and Protected Resource Metadata requirements documented in `docs/mcp-sources.md`; this local gateway intentionally does not pretend to implement remote OAuth.
 
@@ -119,7 +153,7 @@ or "model": "llama3.1:8b" in POST /v1/chat/completions.
 
 The adapter sends redacted text to the local Ollama chat endpoint only.
 It never downloads weights or uses a paid fallback. It sets a 4096-token
-context and limits generation to 512 tokens. Long prompts may be truncated.
+context and defaults to 512 output tokens. Long prompts may be truncated.
 LOCAL identifies the host, without a geographic residency guarantee.
 Local rows show measured latency and zero provider fees. The dashboard also
 includes simulated costs from demo requests. Keep both services on loopback.

@@ -6,8 +6,8 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from app import journal, ollama
-from app.schemas import GatewayRequest, GatewayResponse, TaskType
+from app import journal, ollama, rules
+from app.schemas import ChatInput, ChatRequest, GatewayRequest, GatewayResponse, TaskType
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS = json.loads((BASE_DIR / "config/models.json").read_text(encoding="utf-8"))["models"]
@@ -70,6 +70,7 @@ class LocalPlan:
     pii: bool
     redacted: bool
     backup: str | None
+    inference: str | ChatInput
     failed: str | None = None
 
     def retry(self, error: ollama.LocalError) -> "LocalPlan":
@@ -93,13 +94,24 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
     started = perf_counter()
     pii = payload.contains_pii if payload.contains_pii is not None else detect_pii(payload.prompt)
     safe_prompt, redacted = redact(payload.prompt)
+    inference: str | ChatInput = safe_prompt
+    if isinstance(payload, ChatRequest):
+        messages = []
+        for message in payload.chat.messages:
+            clean, changed = redact(message["content"])
+            redacted |= changed
+            pii |= changed
+            messages.append({"role": message["role"], "content": clean})
+        inference = ChatInput(messages=messages, options=payload.chat.options)
     selected: str = payload.model
     reason = "Manual selection in Ollama."
     backup = None
     if payload.model == "auto":
         installed = ollama.available()
-        selected, reason = ollama.choose(payload.task, safe_prompt, installed)
-        backup = next((name for name in installed if name != selected), None)
+        settings = rules.load()
+        selected, reason = ollama.choose(payload.task, safe_prompt, installed, settings)
+        if settings.fallback:
+            backup = next((name for name in installed if name != selected), None)
     key = hashlib.sha256(
         json.dumps(
             [
@@ -108,7 +120,7 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
                 payload.project,
                 payload.user_id,
                 payload.task,
-                safe_prompt,
+                inference.model_dump() if isinstance(inference, ChatInput) else safe_prompt,
                 payload.quality_floor,
                 pii,
             ]
@@ -133,7 +145,7 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
         if payload.simulate_provider_failure:
             raise ValueError("Failure simulation requires demo mode.")
         return LocalPlan(
-            payload, selected, safe_prompt, reason, key, started, pii, redacted, backup
+            payload, selected, safe_prompt, reason, key, started, pii, redacted, backup, inference
         )
     route = choose_route(payload, pii)
     trace = [
@@ -185,6 +197,9 @@ def finish(plan: LocalPlan, answer: str) -> GatewayResponse:
         answer=answer,
         model=selected,
         provider_region="LOCAL",
+        finish_reason=plan.inference.finish_reason
+        if isinstance(plan.inference, ChatInput)
+        else "stop",
         route_reason=reason,
         cache_hit=False,
         fallback_used=plan.failed is not None,
@@ -214,7 +229,7 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
         return plan
     while True:
         try:
-            answer = ollama.chat(plan.selected, payload.task, plan.safe_prompt)
+            answer = ollama.chat(plan.selected, payload.task, plan.inference)
         except ollama.LocalError as exc:
             plan = plan.retry(exc)
         else:

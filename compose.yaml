@@ -1,0 +1,13 @@
+services:
+  gateway:
+    build: .
+    ports:
+      - "127.0.0.1:${NORTHBEAM_PORT:-8040}:8000"
+    environment:
+      NORTHBEAM_OLLAMA_HOST: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - gateway-data:/data
+volumes:
+  gateway-data:

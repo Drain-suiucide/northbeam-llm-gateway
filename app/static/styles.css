@@ -141,3 +141,22 @@ summary span:nth-child(7):before{content:"Cost "}
 #stop{width:100%;text-align:left;background:transparent;color:var(--wine);box-shadow:none}
 #stop:after{content:"";float:right;width:12px;height:12px;margin-top:7px;background:currentColor}
 #stop:hover{color:white;background:var(--wine)}
+
+#rules{padding:0}
+#rules fieldset{margin:0;padding:0;min-width:0;display:grid;grid-template-columns:1fr 1fr;border:0;border-block:2px solid}
+#rules section{padding:var(--gap) var(--gap) var(--gap) 0;min-width:0}
+#rules section+section{padding-left:var(--gap);background:#eae9de}
+#rules input[type=number]{display:block;background:#fffef9;width:100%;margin-top:6px;height:46px;font:16px "Segoe UI",sans-serif}
+#rules .checks{align-items:flex-start;flex-direction:column;margin-bottom:0}
+#rules .checks input{flex-shrink:0}
+.ruleActions{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:24px 0;border-bottom:1px solid var(--line)}
+#defaults{background:none;color:var(--wine);box-shadow:none}
+#defaults:hover{background:var(--wine);color:white}
+#ruleStatus{font-size:14px}
+#baseUrl{overflow-wrap:anywhere}
+@media(max-width:820px){
+nav{gap:12px;flex-wrap:wrap;justify-content:space-between;font-size:14px}
+#rules fieldset{display:block}
+#rules section:first-child{padding-right:0}
+.ruleActions button{padding-inline:10px;font-size:14px}
+}

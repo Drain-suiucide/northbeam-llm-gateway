@@ -1,14 +1,21 @@
 """Only locally installed, explicitly allowed Ollama models."""
 
 import json
+import os
 import re
 from collections.abc import AsyncGenerator
 
 import httpx
 
-from app.schemas import TaskType
+from app.rules import Rules
+from app.schemas import ChatInput, TaskType
 
-URL = "http://127.0.0.1:11434/api"
+HOST = (
+    "host.docker.internal"
+    if os.getenv("NORTHBEAM_OLLAMA_HOST") == "host.docker.internal"
+    else "127.0.0.1"
+)
+URL = f"http://{HOST}:11434/api"
 MODELS = ("llama3.2:3b", "llama3.1:8b")
 
 
@@ -26,9 +33,19 @@ def available() -> list[str]:
         return []
 
 
-def request_body(model: str, task: TaskType, prompt: str, stream: bool) -> dict[str, object]:
+def request_body(
+    model: str, task: TaskType, prompt: str | ChatInput, stream: bool
+) -> dict[str, object]:
     if model not in MODELS:
         raise LocalError("Unsupported local model.")
+    if isinstance(prompt, ChatInput):
+        return {
+            "model": model,
+            "stream": stream,
+            "messages": prompt.messages,
+            "options": prompt.options,
+            "keep_alive": "2m",
+        }
     return {
         "model": model,
         "stream": stream,
@@ -44,14 +61,17 @@ def request_body(model: str, task: TaskType, prompt: str, stream: bool) -> dict[
     }
 
 
-def chat(model: str, task: TaskType, prompt: str) -> str:
+def chat(model: str, task: TaskType, prompt: str | ChatInput) -> str:
     body = request_body(model, task, prompt, False)
     try:
         response = httpx.post(
             f"{URL}/chat", json=body, timeout=httpx.Timeout(180, connect=3), trust_env=False
         )
         response.raise_for_status()
-        answer = response.json()["message"]["content"]
+        event = response.json()
+        answer = event["message"]["content"]
+        if isinstance(prompt, ChatInput):
+            prompt.finish_reason = "length" if event.get("done_reason") == "length" else "stop"
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError
         return answer.strip()
@@ -63,15 +83,22 @@ def chat(model: str, task: TaskType, prompt: str) -> str:
         ) from exc
 
 
-def choose(task: TaskType, prompt: str, installed: list[str]) -> tuple[str, str]:
+def choose(task: TaskType, prompt: str, installed: list[str], settings: Rules) -> tuple[str, str]:
     """Estimate workload from the redacted input without another model call."""
     if not installed:
         raise LocalError("No supported model available. Start Ollama and check installed models.")
+    preferred = getattr(settings, task.value)
+    if preferred != "auto":
+        if preferred in installed:
+            return preferred, f"Auto: saved rule for {task.value}."
+        if not settings.fallback:
+            raise LocalError(f"{preferred} is unavailable and fallback is disabled.")
+        return installed[0], f"Auto: {preferred} unavailable. Using the installed model."
     if len(installed) == 1:
         return installed[0], "Auto: only one local model available."
 
     small, large = MODELS
-    if (
+    if settings.detect_complexity and (
         re.search(
             r"\b(?:compar\w*|analy[sz]\w*|debug\w*|refactor\w*|implement\w*|"
             r"derive|prove|justify|trade[- ]?offs?|step[- ]by[- ]step|"
@@ -84,18 +111,24 @@ def choose(task: TaskType, prompt: str, installed: list[str]) -> tuple[str, str]
         or "\x60\x60\x60" in prompt
     ):
         return large, "Auto: analysis, reasoning or code requested."
-    if (
+    if settings.detect_complexity and (
         len(re.findall(r"\?+", prompt)) >= 2
         or len(re.findall(r"(?m)^\s*(?:[-*]|\d+[.)])\s+", prompt)) >= 3
     ):
         return large, "Auto: multiple questions or listed requirements."
-    limit = 1200 if task in (TaskType.classify, TaskType.summarize) else 600
+    limit = (
+        settings.long_limit
+        if task in (TaskType.classify, TaskType.summarize)
+        else settings.brief_limit
+    )
     if len(prompt.strip()) >= limit:
         return large, f"Auto: long {task.value} input ({limit}+ characters)."
-    return small, f"Auto: short {task.value} task with no complex instructions."
+    return small, f"Auto: short {task.value} task below the configured threshold."
 
 
-async def stream_chat(model: str, task: TaskType, prompt: str) -> AsyncGenerator[str, None]:
+async def stream_chat(
+    model: str, task: TaskType, prompt: str | ChatInput
+) -> AsyncGenerator[str, None]:
     body = request_body(model, task, prompt, True)
     try:
         async with httpx.AsyncClient(
@@ -115,6 +148,10 @@ async def stream_chat(model: str, task: TaskType, prompt: str) -> AsyncGenerator
                     if content:
                         yield content
                     if event.get("done") is True:
+                        if isinstance(prompt, ChatInput):
+                            prompt.finish_reason = (
+                                "length" if event.get("done_reason") == "length" else "stop"
+                            )
                         return
     except httpx.TimeoutException as exc:
         raise LocalError("Ollama timed out.") from exc

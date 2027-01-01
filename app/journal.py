@@ -1,6 +1,7 @@
 """Local demo telemetry. Store routing metadata only."""
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -8,13 +9,16 @@ from pathlib import Path
 
 from app.schemas import GatewayRequest, GatewayResponse
 
-DB = Path(__file__).resolve().parents[1] / "requests.sqlite3"
+DB = Path(os.getenv("NORTHBEAM_DB", str(Path(__file__).resolve().parents[1] / "requests.sqlite3")))
 DAILY_BUDGET_CENTS = 500.0
 
 
 def connect() -> sqlite3.Connection:
     db = sqlite3.connect(DB)
     db.row_factory = sqlite3.Row
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS routing (id INTEGER PRIMARY KEY, settings TEXT NOT NULL)"
+    )
     db.execute("""CREATE TABLE IF NOT EXISTS requests (
         id TEXT PRIMARY KEY, at TEXT, project TEXT, task TEXT, model TEXT,
         region TEXT, reason TEXT, trace TEXT, cost REAL, latency INTEGER,
