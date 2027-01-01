@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -69,6 +69,24 @@ class LocalPlan:
     started: float
     pii: bool
     redacted: bool
+    backup: str | None
+    failed: str | None = None
+
+    def retry(self, error: ollama.LocalError) -> "LocalPlan":
+        if not self.backup:
+            if self.failed:
+                raise ollama.LocalError(
+                    f"Both local models failed ({self.failed}, {self.selected}). {error}"
+                ) from error
+            raise error
+        failure = "timed out" if "timed out" in str(error) else "failed before answering"
+        return replace(
+            self,
+            selected=self.backup,
+            backup=None,
+            failed=self.selected,
+            reason=f"{self.selected} {failure}. Switched to {self.backup}.",
+        )
 
 
 def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
@@ -77,8 +95,11 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
     safe_prompt, redacted = redact(payload.prompt)
     selected: str = payload.model
     reason = "Manual selection in Ollama."
+    backup = None
     if payload.model == "auto":
-        selected, reason = ollama.choose(payload.task, safe_prompt)
+        installed = ollama.available()
+        selected, reason = ollama.choose(payload.task, safe_prompt, installed)
+        backup = next((name for name in installed if name != selected), None)
     key = hashlib.sha256(
         json.dumps(
             [
@@ -111,7 +132,9 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
     if payload.model != "demo":
         if payload.simulate_provider_failure:
             raise ValueError("Failure simulation requires demo mode.")
-        return LocalPlan(payload, selected, safe_prompt, reason, key, started, pii, redacted)
+        return LocalPlan(
+            payload, selected, safe_prompt, reason, key, started, pii, redacted, backup
+        )
     route = choose_route(payload, pii)
     trace = [
         "policy:inspect_task",
@@ -164,7 +187,7 @@ def finish(plan: LocalPlan, answer: str) -> GatewayResponse:
         provider_region="LOCAL",
         route_reason=reason,
         cache_hit=False,
-        fallback_used=False,
+        fallback_used=plan.failed is not None,
         pii_detected=pii,
         redacted_prompt=safe_prompt,
         estimated_cost_cents=0,
@@ -174,12 +197,14 @@ def finish(plan: LocalPlan, answer: str) -> GatewayResponse:
             "policy:inspect_task",
             "redaction:applied" if redacted else "redaction:unchanged",
             "selection:auto" if payload.model == "auto" else "selection:manual",
+            *([f"ollama:{plan.failed}:failed", f"fallback:{selected}"] if plan.failed else []),
             f"ollama:{selected}",
             "generation:complete",
         ],
     )
     result = journal.record(payload, local)
-    CACHE[plan.key] = result
+    if not plan.failed:
+        CACHE[plan.key] = result
     return result
 
 
@@ -187,5 +212,10 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
     plan = prepare(payload)
     if isinstance(plan, GatewayResponse):
         return plan
-    answer = ollama.chat(plan.selected, payload.task, plan.safe_prompt)
-    return finish(plan, answer)
+    while True:
+        try:
+            answer = ollama.chat(plan.selected, payload.task, plan.safe_prompt)
+        except ollama.LocalError as exc:
+            plan = plan.retry(exc)
+        else:
+            return finish(plan, answer)

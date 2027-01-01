@@ -63,9 +63,8 @@ def chat(model: str, task: TaskType, prompt: str) -> str:
         ) from exc
 
 
-def choose(task: TaskType, prompt: str) -> tuple[str, str]:
+def choose(task: TaskType, prompt: str, installed: list[str]) -> tuple[str, str]:
     """Estimate workload from the redacted input without another model call."""
-    installed = available()
     if not installed:
         raise LocalError("No supported model available. Start Ollama and check installed models.")
     if len(installed) == 1:
@@ -117,6 +116,8 @@ async def stream_chat(model: str, task: TaskType, prompt: str) -> AsyncGenerator
                         yield content
                     if event.get("done") is True:
                         return
+    except httpx.TimeoutException as exc:
+        raise LocalError("Ollama timed out.") from exc
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise LocalError("Generation failed. Check Ollama and available memory.") from exc
     raise LocalError("Ollama closed the connection before completing the answer.")

@@ -176,3 +176,68 @@ def test_stream_error_discards_partial_answer(monkeypatch: pytest.MonkeyPatch) -
     response = client.post("/v1/chat/stream", json=data)
     assert json.loads(response.text.splitlines()[-1]) == {"error": "Connection lost"}
     assert not CACHE and not journal.recent()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("complex_task", [False, True])
+def test_local_fallback(monkeypatch, streaming, complex_task):
+    import json
+
+    from app import ollama
+
+    models = list(ollama.MODELS)
+    primary, backup = reversed(models) if complex_task else models
+    monkeypatch.setattr(ollama, "available", lambda: models)
+    calls = []
+
+    def chat(model, task, prompt):
+        calls.append(model)
+        assert prompt.endswith("<EMAIL>")
+        if model == primary:
+            raise ollama.LocalError("Ollama timed out.")
+        return "backup answer"
+
+    async def stream(*args):
+        yield chat(*args)
+
+    monkeypatch.setattr(ollama, "chat", chat)
+    monkeypatch.setattr(ollama, "stream_chat", stream)
+    prompt = ("Analyze" if complex_task else "Contact") + " test@example.com"
+    data = dict(project="mail", user_id="test", task="answer", prompt=prompt, model="auto")
+    if streaming:
+        response = client.post("/v1/chat/stream", json=data)
+        frames = [json.loads(line) for line in response.iter_lines()]
+        assert frames[1]["fallback"] and frames[1]["model"] == backup
+        result = frames[-1]["result"]
+    else:
+        result = client.post("/v1/chat/completions", json=data).json()
+    assert calls == [primary, backup]
+    assert result["fallback_used"] and result["model"] == backup
+    assert primary in result["route_reason"] and result["answer"] == "backup answer"
+    assert not CACHE and len(journal.recent()) == 1
+    assert journal.today()["fallback_rate"] == 1
+
+
+@pytest.mark.parametrize("scenario", ["manual", "partial", "single", "both"])
+def test_stream_fallback_limits(monkeypatch, scenario):
+    import json
+
+    from app import ollama
+
+    models = list(ollama.MODELS)
+    monkeypatch.setattr(ollama, "available", lambda: models[:1] if scenario == "single" else models)
+    calls = []
+
+    async def stream(model, task, prompt):
+        calls.append(model)
+        if scenario == "partial":
+            yield "partial"
+        raise ollama.LocalError("Unavailable")
+
+    monkeypatch.setattr(ollama, "stream_chat", stream)
+    data = dict(project="mail", user_id="test", task="answer", prompt="Hello",
+                model=models[0] if scenario == "manual" else "auto")
+    response = client.post("/v1/chat/stream", json=data)
+    assert "error" in json.loads(response.text.splitlines()[-1])
+    assert calls == (models if scenario == "both" else models[:1])
+    assert not CACHE and not journal.recent()

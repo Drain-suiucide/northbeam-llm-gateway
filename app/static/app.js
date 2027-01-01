@@ -57,6 +57,7 @@ async function readStream(response) {
         if (event.error) throw Error(event.error);
         if (event.result) return event.result;
         if (event.model) {
+          if (event.fallback) $('#decision').textContent = 'Switching to ' + event.model;
           $('#model').textContent = event.model;
           $('#reason').textContent = event.reason;
           $('#region').textContent = 'LOCAL';
@@ -108,7 +109,7 @@ $('form').onsubmit = async event => {
     }
     const data = local ? await readStream(response) : await response.json();
     $('#decision').textContent = data.cache_hit ? 'Exact cache hit' :
-      data.fallback_used ? 'Fallback activated' : 'Request routed';
+      data.fallback_used ? 'Routed via fallback' : 'Request routed';
     $('#answer').textContent = data.answer;
     $('#model').textContent = data.model;
     $('#region').textContent = data.provider_region;

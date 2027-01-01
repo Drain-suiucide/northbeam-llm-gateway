@@ -96,22 +96,34 @@ async def stream_completion(payload: GatewayRequest) -> StreamingResponse:
         if isinstance(plan, GatewayResponse):
             yield frame(result=plan.model_dump())
             return
-        yield frame(model=plan.selected, reason=plan.reason)
-        parts = []
+        attempt = plan
         try:
-            async with aclosing(
-                ollama.stream_chat(plan.selected, payload.task, plan.safe_prompt)
-            ) as stream:
-                async for text in stream:
-                    parts.append(text)
-                    yield frame(delta=text)
-            answer = "".join(parts).strip()
-            if not answer:
-                raise ollama.LocalError("Ollama returned an empty answer.")
+            while True:
+                yield frame(
+                    model=attempt.selected, reason=attempt.reason, fallback=bool(attempt.failed)
+                )
+                parts: list[str] = []
+                try:
+                    async with aclosing(
+                        ollama.stream_chat(attempt.selected, payload.task, attempt.safe_prompt)
+                    ) as stream:
+                        async for text in stream:
+                            if not text:
+                                continue
+                            parts.append(text)
+                            yield frame(delta=text)
+                    answer = "".join(parts).strip()
+                    if not answer:
+                        raise ollama.LocalError("Ollama returned an empty answer.")
+                    break
+                except ollama.LocalError as exc:
+                    if parts:
+                        raise
+                    attempt = attempt.retry(exc)
         except ollama.LocalError as exc:
             yield frame(error=str(exc))
             return
-        result = await run_in_threadpool(finish, plan, answer)
+        result = await run_in_threadpool(finish, attempt, answer)
         yield frame(result=result.model_dump())
 
     return StreamingResponse(

@@ -134,3 +134,15 @@ Clients can POST the same local request body to `/v1/chat/stream` and read newli
 JSON. A fresh generation sends model and reason, then delta frames, followed by a result.
 Cache hits send one result. A terminal error frame or a missing result means the response
 is incomplete. Close the stream to cancel. Simulation continues to use `/v1/chat/completions`.
+
+## Local fallback
+
+In Auto, if the selected model fails before returning text, Northbeam tries the other
+installed local model once. Both models run on the same Ollama service, so an outage
+of the service can affect both. A manual selection stays pinned. Cancellation or an
+error after the first streamed text never triggers another attempt.
+
+The stream sends a second model frame with `fallback: true` when switching.
+A successful retry produces one history entry with the total latency, the responding
+model and both attempts in the trace. Fallback answers are not cached, so a later
+request can use the preferred model again.
