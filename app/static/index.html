@@ -29,7 +29,10 @@
   </section>
   <div class="workspace">
     <form>
-      <h2>Test request</h2>
+      <h2>Send a request</h2>
+      <label class="engine">Inference
+        <select id="engine" disabled><option value="demo">Checking Ollama...</option></select>
+      </label>
       <div class="fields">
         <label>Project<input id="project" required value="support-triage"></label>
         <label>Task<select id="task">
@@ -44,7 +47,7 @@
         <label><input id="pii" type="checkbox"> Contains PII</label>
         <label><input id="failure" type="checkbox"> Simulate provider failure</label>
       </div>
-      <button id="send">Route request</button>
+      <button id="send" disabled>Route request</button>
     </form>
     <section class="result" aria-live="polite">
       <h2 id="decision">Routing decision</h2>
@@ -91,7 +94,7 @@
     <div id="rows"></div>
   </div>
 </article>
-<footer>Simulated routing and usage<a href="https://github.com/Drain-suiucide/northbeam-llm-gateway">GitHub ↗</a></footer>
+<footer>Local inference and demo estimates<a href="https://github.com/Drain-suiucide/northbeam-llm-gateway">GitHub ↗</a></footer>
 </main>
 </body>
 </html>

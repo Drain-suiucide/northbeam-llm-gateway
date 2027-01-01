@@ -6,7 +6,7 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from app import journal
+from app import journal, ollama
 from app.schemas import GatewayRequest, GatewayResponse, TaskType
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -64,7 +64,17 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
     pii = payload.contains_pii if payload.contains_pii is not None else detect_pii(payload.prompt)
     safe_prompt, redacted = redact(payload.prompt)
     key = hashlib.sha256(
-        f"{payload.project}|{payload.task}|{safe_prompt}|{payload.quality_floor}|{pii}".encode()
+        json.dumps(
+            [
+                payload.model,
+                payload.project,
+                payload.user_id,
+                payload.task,
+                safe_prompt,
+                payload.quality_floor,
+                pii,
+            ]
+        ).encode()
     ).hexdigest()
     if key in CACHE and not payload.simulate_provider_failure:
         original = CACHE[key]
@@ -80,6 +90,32 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
             }
         )
         return journal.record(payload, cached)
+    if payload.model != "demo":
+        if payload.simulate_provider_failure:
+            raise ValueError("Failure simulation requires demo mode.")
+        answer = ollama.chat(payload.model, payload.task, safe_prompt)
+        local = GatewayResponse(
+            request_id=str(uuid4()),
+            answer=answer,
+            model=payload.model,
+            provider_region="LOCAL",
+            route_reason="Selected local Ollama model",
+            cache_hit=False,
+            fallback_used=False,
+            pii_detected=pii,
+            redacted_prompt=safe_prompt,
+            estimated_cost_cents=0,
+            latency_ms=round((perf_counter() - started) * 1000),
+            budget_remaining_cents=0,
+            trace=[
+                "policy:inspect_task",
+                "redaction:applied" if redacted else "redaction:unchanged",
+                f"ollama:{payload.model}",
+                "generation:complete",
+            ],
+        )
+        CACHE[key] = local
+        return journal.record(payload, local)
     route = choose_route(payload, pii)
     trace = [
         "policy:inspect_task",

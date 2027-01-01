@@ -18,6 +18,7 @@ class GatewayRequest(BaseModel):
     prompt: str = Field(min_length=2, max_length=20_000)
     contains_pii: bool | None = None
     quality_floor: float = Field(default=0.8, ge=0, le=1)
+    model: Literal["demo", "llama3.2:3b", "llama3.1:8b"] = "demo"
     simulate_provider_failure: bool = False
 
 

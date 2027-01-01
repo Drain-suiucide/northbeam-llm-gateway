@@ -102,3 +102,18 @@ The view covers 30 UTC calendar days including today. Older entries are removed 
 next write. Filters update the totals, charts and list together. Cache hits count toward
 the source model's request total and add zero provider cost. Failure simulation bypasses
 the cache. The transport probe is separate from LLM usage.
+
+## Local inference with Ollama
+
+Start Ollama on 127.0.0.1:11434 and reload the router. The Inference menu
+lists installed llama3.2:3b and llama3.1:8b models, preferring 3B when present.
+Select Simulation for the original policy demo and failure simulation.
+The API defaults to simulation. To run locally, include "model": "llama3.2:3b"
+or "model": "llama3.1:8b" in POST /v1/chat/completions.
+
+The adapter sends redacted text to the local Ollama chat endpoint only.
+It never downloads weights or uses a paid fallback. It sets a 4096-token
+context and limits generation to 512 tokens. Long prompts may be truncated.
+LOCAL identifies the host, without a geographic residency guarantee.
+Local rows show measured latency and zero provider fees. The dashboard also
+includes simulated costs from demo requests. Keep both services on loopback.

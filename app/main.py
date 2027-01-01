@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import journal
+from app import journal, ollama
 from app.gateway import MODELS, execute, stats
 from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse
 
@@ -20,12 +20,22 @@ def dashboard() -> FileResponse:
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok", mode="policy-first / deterministic-demo", configured_models=len(MODELS))
+    return HealthResponse(status="ok", mode="demo + optional local Ollama", configured_models=len(MODELS))
 
 
 @app.post("/v1/chat/completions", response_model=GatewayResponse)
 def completion(payload: GatewayRequest) -> GatewayResponse:
-    return execute(payload)
+    if payload.model != "demo" and payload.simulate_provider_failure:
+        raise HTTPException(422, "Failure simulation requires demo mode.")
+    try:
+        return execute(payload)
+    except ollama.LocalError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get("/v1/local-models")
+def local_models() -> list[str]:
+    return ollama.available()
 
 
 @app.get("/v1/dashboard", response_model=DashboardStats)
@@ -45,8 +55,6 @@ def dashboard_stats() -> DashboardStats:
 async def transport_check() -> dict[str, object]:
     from dataclasses import asdict
     from os import environ
-
-    from fastapi import HTTPException
 
     from app.transport import deliver
 

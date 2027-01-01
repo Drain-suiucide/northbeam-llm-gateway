@@ -75,3 +75,32 @@ def test_journal_and_cost() -> None:
         db.execute("UPDATE requests SET at='2000-01-01'")
     assert client.get("/v1/history").json() == []
     assert client.get("/v1/dashboard").json()["requests_today"] == 0
+
+
+def test_local_generation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import ollama
+
+    calls = []
+
+    def generate(model, task, prompt):
+        calls.append((model, prompt))
+        return "Local answer"
+
+    monkeypatch.setattr(ollama, "chat", generate)
+    url = "/v1/chat/completions"
+    data = dict(project="mail", user_id="test", prompt="Contact test@example.com", task="answer")
+    client.post(url, json=data)
+    local = data | {"model": "llama3.2:3b"}
+    result = client.post(url, json=local).json()
+    assert result["answer"] == "Local answer" and result["provider_region"] == "LOCAL"
+    assert result["estimated_cost_cents"] == 0
+    assert client.post(url, json=local).json()["cache_hit"]
+    assert calls == [("llama3.2:3b", "Contact <EMAIL>")]
+    assert client.post(url, json=data | {"model": "unknown"}).status_code == 422
+    assert client.post(url, json=local | {"simulate_provider_failure": True}).status_code == 422
+
+    def fail(*args):
+        raise ollama.LocalError("Unavailable")
+
+    monkeypatch.setattr(ollama, "chat", fail)
+    assert client.post(url, json=data | {"model": "llama3.1:8b"}).status_code == 503
