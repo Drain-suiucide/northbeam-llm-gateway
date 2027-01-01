@@ -104,3 +104,34 @@ def test_local_generation(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(ollama, "chat", fail)
     assert client.post(url, json=data | {"model": "llama3.1:8b"}).status_code == 503
+
+
+def test_auto_and_manual_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import ollama
+
+    small, large = ollama.MODELS
+    installed = list(ollama.MODELS)
+    monkeypatch.setattr(ollama, "available", lambda: installed)
+    monkeypatch.setattr(ollama, "chat", lambda model, task, prompt: model)
+    url = "/v1/chat/completions"
+    data = dict(project="router", user_id="test", task="answer", model="auto")
+
+    def send(prompt: str, **options: str):
+        return client.post(url, json=data | {"prompt": prompt} | options)
+
+    assert send("What is RAM?").json()["model"] == small
+    assert send("What is RAM?", model=large).json()["model"] == large
+    prompt = "Сравни две архитектуры"
+    assert send(prompt).json()["model"] == large
+    cached = send(prompt).json()
+    assert cached["cache_hit"] and "Auto:" in cached["route_reason"]
+    manual = send(prompt, model=small).json()
+    assert manual["model"] == small and "Manual" in manual["route_reason"]
+    assert send("Why? How?").json()["model"] == large
+    assert send("text " * 150).json()["model"] == large
+    assert send("text " * 150, task="summarize").json()["model"] == small
+    installed.remove(large)
+    single = send(prompt).json()
+    assert single["model"] == small and not single["cache_hit"]
+    installed.clear()
+    assert send(prompt).status_code == 503

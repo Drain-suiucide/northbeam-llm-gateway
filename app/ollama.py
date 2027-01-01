@@ -1,5 +1,7 @@
 """Only locally installed, explicitly allowed Ollama models."""
 
+import re
+
 import httpx
 
 from app.schemas import TaskType
@@ -53,3 +55,36 @@ def chat(model: str, task: TaskType, prompt: str) -> str:
         raise LocalError(
             "Local generation failed. Check Ollama, the installed model and available memory."
         ) from exc
+
+
+def choose(task: TaskType, prompt: str) -> tuple[str, str]:
+    """Estimate workload from the redacted input without another model call."""
+    installed = available()
+    if not installed:
+        raise LocalError("No supported model available. Start Ollama and check installed models.")
+    if len(installed) == 1:
+        return installed[0], "Auto: only one local model available."
+
+    small, large = MODELS
+    if (
+        re.search(
+            r"\b(?:compar\w*|analy[sz]\w*|debug\w*|refactor\w*|implement\w*|"
+            r"derive|prove|justify|trade[- ]?offs?|step[- ]by[- ]step|"
+            r"сравн\w*|(?:про)?анализ\w*|разбер\w*|обосну\w*|докажи\w*|"
+            r"реализу\w*|оптимизиру\w*|спроектиру\w*|пошагов\w*|"
+            r"напиши (?:код|функци\w*|программ\w*|скрипт)|исправь ошибк\w*)\b",
+            prompt,
+            re.IGNORECASE,
+        )
+        or "\x60\x60\x60" in prompt
+    ):
+        return large, "Auto: analysis, reasoning or code requested."
+    if (
+        len(re.findall(r"\?+", prompt)) >= 2
+        or len(re.findall(r"(?m)^\s*(?:[-*]|\d+[.)])\s+", prompt)) >= 3
+    ):
+        return large, "Auto: multiple questions or listed requirements."
+    limit = 1200 if task in (TaskType.classify, TaskType.summarize) else 600
+    if len(prompt.strip()) >= limit:
+        return large, f"Auto: long {task.value} input ({limit}+ characters)."
+    return small, f"Auto: short {task.value} task with no complex instructions."

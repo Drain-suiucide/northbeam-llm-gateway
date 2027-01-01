@@ -63,10 +63,15 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
     started = perf_counter()
     pii = payload.contains_pii if payload.contains_pii is not None else detect_pii(payload.prompt)
     safe_prompt, redacted = redact(payload.prompt)
+    selected: str = payload.model
+    reason = "Manual selection in Ollama."
+    if payload.model == "auto":
+        selected, reason = ollama.choose(payload.task, safe_prompt)
     key = hashlib.sha256(
         json.dumps(
             [
                 payload.model,
+                selected,
                 payload.project,
                 payload.user_id,
                 payload.task,
@@ -85,7 +90,8 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
                 "fallback_used": False,
                 "estimated_cost_cents": 0.0,
                 "latency_ms": round((perf_counter() - started) * 1000),
-                "route_reason": "Exact cache hit. No provider call.",
+                "route_reason": "Exact cache hit. "
+                + (reason if payload.model != "demo" else "No provider call."),
                 "trace": ["policy:inspect_task", "exact_cache:hit", f"source:{original.model}"],
             }
         )
@@ -93,13 +99,13 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
     if payload.model != "demo":
         if payload.simulate_provider_failure:
             raise ValueError("Failure simulation requires demo mode.")
-        answer = ollama.chat(payload.model, payload.task, safe_prompt)
+        answer = ollama.chat(selected, payload.task, safe_prompt)
         local = GatewayResponse(
             request_id=str(uuid4()),
             answer=answer,
-            model=payload.model,
+            model=selected,
             provider_region="LOCAL",
-            route_reason="Selected local Ollama model",
+            route_reason=reason,
             cache_hit=False,
             fallback_used=False,
             pii_detected=pii,
@@ -110,7 +116,8 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
             trace=[
                 "policy:inspect_task",
                 "redaction:applied" if redacted else "redaction:unchanged",
-                f"ollama:{payload.model}",
+                "selection:auto" if payload.model == "auto" else "selection:manual",
+                f"ollama:{selected}",
                 "generation:complete",
             ],
         )

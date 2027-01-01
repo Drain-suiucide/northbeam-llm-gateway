@@ -106,7 +106,13 @@ the cache. The transport probe is separate from LLM usage.
 ## Local inference with Ollama
 
 Start Ollama on 127.0.0.1:11434 and reload the router. The Inference menu
-lists installed llama3.2:3b and llama3.1:8b models, preferring 3B when present.
+lists installed llama3.2:3b and llama3.1:8b models, with Auto selected by default when a supported model is installed.
+Auto uses a local heuristic on redacted text. It selects 8B for reasoning or code
+cues in English or Russian, multiple questions, lists of at least three items,
+or long inputs (1200 characters for classification and summarization, 600 otherwise).
+Shorter routine requests use 3B. If only one model is installed, Auto uses it.
+Manual selection bypasses these rules. Check Reason in the result or request history.
+For API routing, send "model": "auto".
 Select Simulation for the original policy demo and failure simulation.
 The API defaults to simulation. To run locally, include "model": "llama3.2:3b"
 or "model": "llama3.1:8b" in POST /v1/chat/completions.

@@ -13,7 +13,8 @@ async function detectModels() {
     const response = await fetch('/v1/local-models');
     if (!response.ok) throw Error();
     const models = await response.json();
-    engine.replaceChildren(...models.map(m => new Option('Ollama / ' + m + ' (local)', m)), demo);
+    const auto = models.length ? [new Option('Auto / local Ollama', 'auto')] : [];
+    engine.replaceChildren(...auto, ...models.map(m => new Option('Ollama / ' + m + ' (local)', m)), demo);
   } catch {
     engine.replaceChildren(demo);
   }
@@ -50,7 +51,9 @@ $('form').onsubmit = async event => {
   const task = $('#task').value;
   if (engine.value !== 'demo') {
     $('#decision').textContent = 'Generating locally...';
-    $('#answer').textContent = 'Ollama may take a moment to load ' + engine.value + '.';
+    $('#answer').textContent = engine.value === 'auto'
+      ? 'Selecting a local model and generating the answer.'
+      : 'Ollama may take a moment to load ' + engine.value + '.';
   }
   try {
     const response = await fetch('/v1/chat/completions', {
