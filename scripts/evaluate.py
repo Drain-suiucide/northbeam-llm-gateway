@@ -6,18 +6,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient
 
-from app.gateway import CACHE, HISTORY
+from app import journal
+from app.gateway import CACHE
 from app.main import app
 
 
 def main() -> None:
+    journal.DB = Path("reports/evaluation.sqlite3")
+    journal.DB.parent.mkdir(exist_ok=True)
     client = TestClient(app)
     passed = 0
     rows = []
     for line in Path("evals/requests.jsonl").read_text(encoding="utf-8").splitlines():
         case = json.loads(line)
         CACHE.clear()
-        HISTORY.clear()
         request = {k: v for k, v in case.items() if k not in {"id", "expected_model", "expected_region"}}
         request["user_id"] = "eval-user"
         response = client.post("/v1/chat/completions", json=request)

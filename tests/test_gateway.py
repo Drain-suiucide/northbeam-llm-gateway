@@ -1,19 +1,24 @@
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
-from app.gateway import CACHE, HISTORY
+from app import journal
+from app.gateway import CACHE
 from app.main import app
 
 client = TestClient(app)
 
 
-def setup_function() -> None:
+@pytest.fixture(autouse=True)
+def reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(journal, "DB", tmp_path / "test.sqlite3")
     CACHE.clear()
-    HISTORY.clear()
 
 
 def test_health_and_dashboard() -> None:
     assert client.get("/health").json()["configured_models"] == 3
-    assert "Route every request" in client.get("/").text
+    assert "Request router" in client.get("/").text
 
 
 def test_low_risk_task_uses_economy_route() -> None:
@@ -49,3 +54,24 @@ def test_provider_failure_cascades_to_eu_quality_model() -> None:
 def test_budget_is_never_negative() -> None:
     payload = client.post("/v1/chat/completions", json={"project":"rag","user_id":"u1","task":"answer","prompt":"Budget check"}).json()
     assert payload["budget_remaining_cents"] >= 0
+
+
+def test_journal_and_cost() -> None:
+    data = dict(project="shipping", task="classify", prompt="Secret message", user_id="private-user")
+    first = client.post("/v1/chat/completions", json=data).json()
+    cached = client.post("/v1/chat/completions", json=data).json()
+    fallback = client.post("/v1/chat/completions", json=data | {"simulate_provider_failure": True}).json()
+    response = client.get("/v1/history")
+    assert "Secret message" not in response.text and "private-user" not in response.text
+    rows = response.json()
+    assert [r["id"] for r in rows] == [fallback["request_id"], cached["request_id"], first["request_id"]]
+    assert rows[0]["fallback"] and not rows[0]["hit"]
+    assert rows[1]["cost"] == 0 and rows[1]["hit"]
+    assert cached["budget_remaining_cents"] == first["budget_remaining_cents"]
+    totals = client.get("/v1/dashboard").json()
+    assert totals["cost_today_cents"] == round(rows[0]["cost"] + rows[2]["cost"], 4)
+    assert totals["cache_hit_rate"] == totals["fallback_rate"] == 1 / 3
+    with journal.connect() as db:
+        db.execute("UPDATE requests SET at='2000-01-01'")
+    assert client.get("/v1/history").json() == []
+    assert client.get("/v1/dashboard").json()["requests_today"] == 0

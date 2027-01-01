@@ -65,3 +65,40 @@ A production team may use LiteLLM or another established gateway for provider co
 Add Redis for distributed rate limits and circuit breakers, PostgreSQL for durable usage accounting, OpenTelemetry plus Langfuse/Phoenix for traces, a real tokenizer for token-based cost, provider-specific EU endpoints, secret management, signed project budgets, and a streaming-compatible OpenAI API adapter. Semantic caching should remain opt-in because a similar prompt can have a materially different answer.
 
 The remote MCP boundary, if used by Projects 1–4, should follow the current OAuth 2.1 and Protected Resource Metadata requirements documented in `docs/mcp-sources.md`; this local gateway intentionally does not pretend to implement remote OAuth.
+
+## Local HTTP transport regression
+
+Run `python -m unittest discover -s tests -p test_transport.py` with project dependencies.
+The tests create local endpoints, send synthetic JSON and count complete POST bodies
+separately. No credentials or external providers are involved.
+
+| Primary | Primary POSTs | Backup POSTs | Result |
+| --- | ---: | ---: | --- |
+| Connection refused | 0 | 1 | ok |
+| Disconnect after POST | 1 | 0 | outcome_unknown |
+| Stall after POST (250 ms attempt, 5 s total) | 1 | 0 | outcome_unknown |
+| HTTP 403 | 1 | 0 | http_error |
+| HTTP 200 | 1 | 0 | ok |
+
+Only a connect error permits another attempt. The caller should reconcile unknown
+outcomes before considering a retry. The deadline bounds the request attempts.
+
+For a manual check, run two private test listeners accepting POST /infer on
+127.0.0.1 and set NORTHBEAM_TEST_PORTS to their ports in order (e.g. 9011,9012)
+before launching the local dashboard. Use Send test POST. Each click starts a
+new check (1 second per attempt, 5 seconds total). Leave this disabled on shared
+deployments. The diagnostic uses a fixed synthetic prompt, independently of
+the simulated chat route, cache and cost metrics.
+
+## Request history and analytics
+
+Open **History & analytics** or GET `/v1/history` to inspect completed demo requests.
+The local SQLite file `requests.sqlite3` stores the project name, request ID, UTC timestamp,
+task, route metadata, simulated latency and estimated cost. It excludes prompts, answers
+and user IDs. Use non-sensitive project names. All local clients share the journal.
+Keep this demo on loopback because there is no authentication.
+
+The view covers 30 UTC calendar days including today. Older entries are removed on the
+next write. Filters update the totals, charts and list together. Cache hits count toward
+the source model's request total and add zero provider cost. Failure simulation bypasses
+the cache. The transport probe is separate from LLM usage.

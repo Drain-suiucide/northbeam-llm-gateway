@@ -1,1 +1,97 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Northbeam LLM Gateway</title><link rel="stylesheet" href="/static/styles.css"></head><body><header class="topbar"><a class="brand" href="/"><span class="mark">N</span><span>Northbeam <b>LLM Gateway</b></span></a><div class="top-actions"><span class="live"><i></i> POLICY ENGINE · ONLINE</span><a href="/docs" target="_blank">API docs ↗</a></div></header><main class="shell"><section class="hero"><div class="eyebrow">MODEL CONTROL PLANE · COST + QUALITY</div><h1>Route every request<br><em>with a reason.</em></h1><p>A policy-first gateway that chooses the right model, protects personal data, respects EU residency, and escalates only when quality or reliability requires it.</p><div class="stats"><div><strong id="req">0</strong><span>requests today</span></div><div><strong id="cost">0.00¢</strong><span>tracked cost</span></div><div><strong id="cache">0%</strong><span>exact cache hit</span></div></div></section><section class="workspace"><aside class="panel request"><div class="panel-head"><div><span class="kicker">LIVE ROUTER</span><h2>Send a request</h2></div><span class="safe"><i></i> OBSERVABLE</span></div><label>Project<input id="project" value="support-triage"></label><label>Task type<select id="task"><option value="classify">Classify · economy</option><option value="extract">Extract · quality</option><option value="answer">Answer · quality</option><option value="summarize">Summarize · economy</option></select></label><label>Prompt<textarea id="prompt">Classify this customer request: please update the delivery status.</textarea></label><div class="toggles"><label><input id="pii" type="checkbox"> Contains PII</label><label><input id="failure" type="checkbox"> Simulate failure</label></div><button id="send" class="primary">Route request <span>↗</span></button><p class="hint">Try an email address to see redaction + EU residency.</p></aside><section class="panel result"><div class="result-head"><div><span class="kicker">ROUTING DECISION</span><h2 id="decision">Waiting for traffic</h2></div><span id="region" class="region neutral">READY</span></div><div id="route" class="route-card"><div class="route-line"><span class="node">REQUEST</span><span class="line"></span><span class="node muted-node">MODEL</span><span class="line"></span><span class="node muted-node">TRACE</span></div><p>Send a request to inspect the gateway’s decision.</p></div><div class="facts"><div><span>Selected model</span><b id="model">—</b></div><div><span>Reason</span><b id="reason">—</b></div><div><span>Estimated cost</span><b id="cost-result">—</b></div><div><span>Latency</span><b id="latency">—</b></div></div><div class="redaction"><span class="kicker">PROTECTED PROMPT</span><code id="redacted">No request yet</code></div><div class="trace"><div class="kicker">DECISION TRACE</div><div id="trace-list"><span>Trace events will appear here.</span></div></div></section></section><section class="principle"><div><span class="kicker">THE DIFFERENTIATOR</span><h2>Privacy and cost<br>are routing signals.</h2></div><p>Most gateways choose a model first and add policy later. Northbeam makes residency, PII, quality, cache, and fallback part of the routing decision itself.</p></section><footer><span>Northbeam Platform · synthetic telemetry</span><a href="https://github.com/Drain-suiucide/northbeam-llm-gateway" target="_blank">View source on GitHub ↗</a></footer></main><script src="/static/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Northbeam LLM Gateway</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/activity.js"></script>
+</head>
+<body>
+<header>
+  <svg width="37" height="36" viewBox="0 0 37 36" aria-hidden="true">
+    <path fill="currentColor" d="M0 33 12 3h7L7 33zm11 0L23 3h4l10 30h-8l-5-16-6 16z"/>
+  </svg>
+  <strong>Northbeam</strong><span>LLM Gateway</span>
+  <nav><a href="#router">Router</a><a href="#activity">History &amp; analytics</a></nav>
+  <a href="/docs">API docs ↗</a>
+</header>
+<main>
+<article id="router">
+  <section class="summary">
+    <h1>Request router</h1>
+    <div class="stats">
+      <div>Requests today<b id="req">—</b></div>
+      <div>Cost today<b id="cost">—</b></div>
+      <div>Cache hits<b id="cache">—</b></div>
+    </div>
+  </section>
+  <div class="workspace">
+    <form>
+      <h2>Test request</h2>
+      <div class="fields">
+        <label>Project<input id="project" required value="support-triage"></label>
+        <label>Task<select id="task">
+          <option value="classify">Classify</option>
+          <option value="extract">Extract</option>
+          <option value="answer">Answer</option>
+          <option value="summarize">Summarize</option>
+        </select></label>
+      </div>
+      <label>Prompt<textarea id="prompt" required>Classify this customer request: please update the delivery status.</textarea></label>
+      <div class="checks">
+        <label><input id="pii" type="checkbox"> Contains PII</label>
+        <label><input id="failure" type="checkbox"> Simulate provider failure</label>
+      </div>
+      <button id="send">Route request</button>
+    </form>
+    <section class="result" aria-live="polite">
+      <h2 id="decision">Routing decision</h2>
+      <p id="answer">Send a test request to see which model the gateway selects and why.</p>
+      <dl>
+        <dt>Model</dt><dd id="model">—</dd>
+        <dt>Region</dt><dd id="region">—</dd>
+        <dt>Reason</dt><dd id="reason">—</dd>
+        <dt>Estimated cost</dt><dd id="cost-result">—</dd>
+        <dt>Latency</dt><dd id="latency">—</dd>
+      </dl>
+      <div id="extra" hidden>
+        <h3>Redacted prompt</h3><code id="redacted"></code>
+        <h3>Decision trace</h3><ol id="trace-list"></ol>
+      </div>
+    </section>
+  </div>
+  <section class="transport">
+    <h2>Local transport</h2>
+    <p id="outcome" role="status">Send a synthetic POST to local endpoints configured in <code>NORTHBEAM_TEST_PORTS</code>.</p>
+    <button id="check">Send test POST</button>
+  </section>
+</article>
+<article id="activity" hidden>
+  <div class="summary"><h1>History &amp; analytics</h1><button id="reload">Refresh</button></div>
+  <div class="filters">
+    <label>Period (UTC)<select id="days"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
+    <label>Project<select id="projects"></select></label>
+    <label>Model<select id="models"></select></label>
+    <label>Route<select id="routes"><option value="">All routes</option><option>Direct</option><option>Fallback</option><option>Cache</option></select></label>
+    <button id="reset">Reset</button>
+  </div>
+  <p id="notice" role="status"></p>
+  <div id="report" hidden>
+    <div class="stats" id="totals"></div>
+    <div class="plots">
+      <section><h2>Estimated spend</h2><div id="bars"></div><small id="range"></small></section>
+      <section><h2>Requests by model</h2><div id="mix"></div></section>
+    </div>
+    <div class="ledger"><h2>Request history</h2>
+      <span id="page"></span><button id="prev" aria-label="Previous page">←</button><button id="next" aria-label="Next page">→</button>
+    </div>
+    <div class="columns"><span>Time (UTC)</span><span>Project</span><span>Task</span><span>Model</span><span>Route</span><span>Latency</span><span>Cost</span></div>
+    <div id="rows"></div>
+  </div>
+</article>
+<footer>Simulated routing and usage<a href="https://github.com/Drain-suiucide/northbeam-llm-gateway">GitHub ↗</a></footer>
+</main>
+</body>
+</html>

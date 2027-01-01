@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import journal
 from app.gateway import MODELS, execute, stats
 from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse
 
@@ -38,3 +39,27 @@ def dashboard_stats() -> DashboardStats:
         pii_redactions=int(values["pii_redactions"]),
         budget_remaining_cents=float(values["budget_remaining_cents"]),
     )
+
+
+@app.post("/v1/transport-check")
+async def transport_check() -> dict[str, object]:
+    from dataclasses import asdict
+    from os import environ
+
+    from fastapi import HTTPException
+
+    from app.transport import deliver
+
+    # Fixed synthetic data only. Callers cannot select targets or submit prompts.
+    try:
+        ports = [int(p) for p in environ.get("NORTHBEAM_TEST_PORTS", "").split(",")]
+        if len(set(ports)) != 2 or len(ports) != 2 or not all(1024 <= p <= 65535 for p in ports):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(503, "Configure two local test ports first.") from None
+    return asdict(await deliver(ports, {"prompt": "Synthetic transport check"}))
+
+
+@app.get("/v1/history")
+def history() -> list[dict[str, object]]:
+    return journal.recent()
