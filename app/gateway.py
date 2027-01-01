@@ -7,7 +7,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from app import journal, ollama, rules
-from app.schemas import ChatInput, ChatRequest, GatewayRequest, GatewayResponse, TaskType
+from app.schemas import ChatInput, ChatRequest, GatewayRequest, GatewayResponse, TaskType, Usage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS = json.loads((BASE_DIR / "config/models.json").read_text(encoding="utf-8"))["models"]
@@ -132,6 +132,7 @@ def prepare(payload: GatewayRequest) -> LocalPlan | GatewayResponse:
             update={
                 "request_id": str(uuid4()),
                 "cache_hit": True,
+                "usage": None,
                 "fallback_used": False,
                 "estimated_cost_cents": 0.0,
                 "latency_ms": round((perf_counter() - started) * 1000),
@@ -187,7 +188,7 @@ def stats() -> dict[str, int | float]:
     return journal.today()
 
 
-def finish(plan: LocalPlan, answer: str) -> GatewayResponse:
+def finish(plan: LocalPlan, answer: str, usage: Usage | None = None) -> GatewayResponse:
     payload = plan.payload
     selected, reason = plan.selected, plan.reason
     pii, redacted = plan.pii, plan.redacted
@@ -197,6 +198,7 @@ def finish(plan: LocalPlan, answer: str) -> GatewayResponse:
         answer=answer,
         model=selected,
         provider_region="LOCAL",
+        usage=usage,
         finish_reason=plan.inference.finish_reason
         if isinstance(plan.inference, ChatInput)
         else "stop",
@@ -233,4 +235,4 @@ def execute(payload: GatewayRequest) -> GatewayResponse:
         except ollama.LocalError as exc:
             plan = plan.retry(exc)
         else:
-            return finish(plan, answer)
+            return finish(plan, *answer)

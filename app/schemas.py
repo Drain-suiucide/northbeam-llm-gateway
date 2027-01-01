@@ -32,7 +32,15 @@ class ChatRequest(GatewayRequest):
     chat: ChatInput
 
 
+class Usage(BaseModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    generation_ns: int = Field(ge=0)
+    first_token_ms: int | None = None
+
+
 class GatewayResponse(BaseModel):
+    usage: Usage | None = None
     request_id: str
     answer: str
     model: str

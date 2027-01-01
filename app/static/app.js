@@ -1,4 +1,6 @@
 const $ = selector => document.querySelector(selector);
+const speed = u => u?.generation_ns > 0 ? (u.output_tokens * 1e9 / u.generation_ns).toFixed(1) + ' tok/s' : '—';
+const firstToken = u => u?.first_token_ms == null ? '—' : u.first_token_ms + ' ms';
 const engine = $('#engine');
 engine.onchange = () => {
   const local = engine.value !== 'demo';
@@ -11,6 +13,12 @@ async function detectModels() {
   const demo = new Option('Simulation / automatic routing', 'demo');
   try {
     const response = await fetch('/v1/local-models');
+    if (response.status === 401) {
+      engine.replaceChildren(new Option('Pair browser in Settings', ''));
+      $('#decision').textContent = 'Owner access required';
+      $('#answer').textContent = 'Open Settings and pair this browser to continue.';
+      return;
+    }
     if (!response.ok) throw Error();
     const models = await response.json();
     const auto = models.length ? [new Option('Auto / local Ollama', 'auto')] : [];
@@ -115,6 +123,9 @@ $('form').onsubmit = async event => {
     $('#region').textContent = data.provider_region;
     $('#reason').textContent = data.route_reason;
     $('#cost-result').textContent = data.estimated_cost_cents.toFixed(4) + '¢';
+    $('#tokens').textContent = data.usage ? data.usage.input_tokens + ' / ' + data.usage.output_tokens : '—';
+    $('#rate').textContent = speed(data.usage);
+    $('#first').textContent = firstToken(data.usage);
     $('#latency').textContent = data.latency_ms + ' ms';
     $('#redacted').textContent = data.redacted_prompt;
     $('#trace-list').replaceChildren(...data.trace.map(message => {

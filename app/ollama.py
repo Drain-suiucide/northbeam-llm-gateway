@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator
 import httpx
 
 from app.rules import Rules
-from app.schemas import ChatInput, TaskType
+from app.schemas import ChatInput, TaskType, Usage
 
 HOST = (
     "host.docker.internal"
@@ -17,6 +17,16 @@ HOST = (
 )
 URL = f"http://{HOST}:11434/api"
 MODELS = ("llama3.2:3b", "llama3.1:8b")
+
+
+def usage(event: dict) -> Usage | None:
+    if "prompt_eval_count" not in event or "eval_count" not in event:
+        return None
+    return Usage(
+        input_tokens=event["prompt_eval_count"],
+        output_tokens=event["eval_count"],
+        generation_ns=event.get("eval_duration") or 0,
+    )
 
 
 class LocalError(Exception):
@@ -61,7 +71,7 @@ def request_body(
     }
 
 
-def chat(model: str, task: TaskType, prompt: str | ChatInput) -> str:
+def chat(model: str, task: TaskType, prompt: str | ChatInput) -> tuple[str, Usage | None]:
     body = request_body(model, task, prompt, False)
     try:
         response = httpx.post(
@@ -74,7 +84,7 @@ def chat(model: str, task: TaskType, prompt: str | ChatInput) -> str:
             prompt.finish_reason = "length" if event.get("done_reason") == "length" else "stop"
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError
-        return answer.strip()
+        return answer.strip(), usage(event)
     except httpx.TimeoutException as exc:
         raise LocalError("Ollama timed out. Try a shorter prompt or the smaller model.") from exc
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -128,7 +138,7 @@ def choose(task: TaskType, prompt: str, installed: list[str], settings: Rules) -
 
 async def stream_chat(
     model: str, task: TaskType, prompt: str | ChatInput
-) -> AsyncGenerator[str, None]:
+) -> AsyncGenerator[str | Usage, None]:
     body = request_body(model, task, prompt, True)
     try:
         async with httpx.AsyncClient(
@@ -148,6 +158,9 @@ async def stream_chat(
                     if content:
                         yield content
                     if event.get("done") is True:
+                        metrics = usage(event)
+                        if metrics:
+                            yield metrics
                         if isinstance(prompt, ChatInput):
                             prompt.finish_reason = (
                                 "length" if event.get("done_reason") == "length" else "stop"

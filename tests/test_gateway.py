@@ -84,7 +84,7 @@ def test_local_generation(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def generate(model, task, prompt):
         calls.append((model, prompt))
-        return "Local answer"
+        return "Local answer", None
 
     monkeypatch.setattr(ollama, "chat", generate)
     url = "/v1/chat/completions"
@@ -112,7 +112,7 @@ def test_auto_and_manual_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     small, large = ollama.MODELS
     installed = list(ollama.MODELS)
     monkeypatch.setattr(ollama, "available", lambda: installed)
-    monkeypatch.setattr(ollama, "chat", lambda model, task, prompt: model)
+    monkeypatch.setattr(ollama, "chat", lambda model, task, prompt: (model, None))
     url = "/v1/chat/completions"
     data = dict(project="router", user_id="test", task="answer", model="auto")
 
@@ -195,10 +195,10 @@ def test_local_fallback(monkeypatch, streaming, complex_task):
         assert prompt.endswith("<EMAIL>")
         if model == primary:
             raise ollama.LocalError("Ollama timed out.")
-        return "backup answer"
+        return "backup answer", None
 
     async def stream(*args):
-        yield chat(*args)
+        yield chat(*args)[0]
 
     monkeypatch.setattr(ollama, "chat", chat)
     monkeypatch.setattr(ollama, "stream_chat", stream)

@@ -25,6 +25,10 @@ async function loadRules() {
   statusLine.textContent = 'Loading settings…';
   try {
     const response = await fetch('/v1/routing', {cache:'no-store'});
+    if (response.status === 401) {
+      statusLine.textContent = 'Pair your browser below to manage settings.';
+      return;
+    }
     if (!response.ok) throw Error();
     const values = await response.json();
     if (request !== ruleRequest) return;

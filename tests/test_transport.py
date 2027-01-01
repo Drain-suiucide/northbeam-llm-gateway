@@ -11,6 +11,15 @@ from app.transport import deliver
 
 
 class TransportTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        database = patch("app.journal.DB", Path(directory.name) / "test.sqlite3")
+        database.start()
+        self.addCleanup(database.stop)
+
     def test_scenarios(self):
         import asyncio
 

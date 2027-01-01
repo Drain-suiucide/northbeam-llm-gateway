@@ -4,6 +4,11 @@ Northbeam routes text requests to local Ollama models or a deterministic simulat
 The web UI shows the selected model, reason, latency and trace. The simulator models
 EU routing and pricing. Local inference does not assert geographic residency.
 
+[Try the public demo](https://northbeam-router-demo.ruralturnip32.chatgpt.site).
+The demo uses a browser-only simulator. It has no connection to a live gateway
+or the owner's request history. Reloading clears all changes. Build a static
+copy with `python demo/build.py path/to/empty/output`.
+
 ## Run with Docker Compose
 
 Install Docker with Compose and start Docker Desktop. In the repository root run
@@ -31,7 +36,7 @@ Use `docker compose ps` to check health, `docker compose logs gateway` for logs 
 `docker compose down` to stop. The named volume gateway-data retains settings
 and history across rebuilds. It is separate from the native SQLite database.
 Set NORTHBEAM_PORT in the shell to change the published port.
-The server has no authentication. Leave the loopback binding in place.
+Leave the loopback binding in place. Client authentication starts on first owner pairing.
 
 ## Native development
 
@@ -42,22 +47,55 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 The native base URL is `http://127.0.0.1:8000/v1`. The examples below use Compose.
 
+## API keys
+
+Each installation starts in local development mode. **Until the first pairing,
+local clients can use inference, history and settings without a key.** Pairing
+secures that database even after a restart or revocation of the last key.
+Do not expose the server publicly.
+
+1. With the native gateway already running on port 8000, run
+   `uv run python -m app.access --open` from the repository. This opens a single-use
+   local pairing link in your default browser. Alternatively run
+   `uv run python -m app.access` and enter the code under Settings, API keys.
+   For Compose run `docker compose exec gateway python -m app.access` and enter
+   the code in [Docker settings](http://127.0.0.1:8040/#routing).
+2. The code expires in five minutes. Pairing starts a 30-day HttpOnly owner
+   session and replaces any previous owner session for that installation.
+   Repeat pairing to recover access. Use the same hostname in your browser.
+3. Name a client and choose Create key. Copy the key immediately and store it
+   in your app's secret store. Only a digest is kept in SQLite. Send it as
+   `Authorization: Bearer <key>`. Keys allow model discovery and chat, including
+   streaming. History, transport checks, settings and key management require the
+   owner browser. Revoke stops new calls without cancelling active streams.
+
+## Token analytics
+
+Ollama supplies input and output token counts. The generation rate is total
+output tokens divided by total measured generation seconds. First-token latency
+measures gateway time to first nonempty text chunk, including routing and model
+load. Only streaming requests report this measurement. Cache hits, simulations
+and older rows without measurements are excluded. Chat Completions reports
+`usage` when available. Set `stream_options={"include_usage": True}` with
+`stream=True` to receive a final usage chunk with an empty choices list.
+
 ## Text Chat Completions
 
 Use an OpenAI-compatible client pointed at the local gateway. With the Python
 `openai` package installed, try the following example.
 
 ```python
+import os
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8040/v1", api_key="local")
+client = OpenAI(base_url="http://127.0.0.1:8040/v1", api_key=os.environ.get("NORTHBEAM_API_KEY", "local"))
 print([model.id for model in client.models.list().data])
 messages = [{"role": "user", "content": "Compare RAM and disk in one sentence."}]
 for event in client.chat.completions.create(model="auto", messages=messages, stream=True):
     print(event.choices[0].delta.content or "", end="", flush=True)
 ```
 
-The dummy key satisfies the client library. Do not send a real provider key.
+After pairing set NORTHBEAM_API_KEY to a Northbeam client key. Never send a provider key.
 `GET /v1/models` lists installed models and Auto when available.
 `POST /v1/chat/completions` accepts a model and text messages with user, assistant,
 system or developer roles. Developer messages map to system. The adapter redacts
@@ -65,7 +103,7 @@ each turn and uses the latest user message for the Answer rule. Up to 20,000
 characters are accepted across the conversation. Context limits still apply.
 Supported options include stream (SSE), temperature, top_p, user, n=1 and either
 max_tokens or max_completion_tokens. Omit stream for a JSON response.
-Tools, multimodal content, token usage reporting and the Responses API are outside
+Tools, multimodal content and the Responses API are outside
 this subset. The native prompt-based payload still returns Northbeam telemetry.
 
 ## Auto routing settings
@@ -130,7 +168,7 @@ Open **History & analytics** or GET `/v1/history` to inspect completed demo requ
 The local SQLite file `requests.sqlite3` stores the project name, request ID, UTC timestamp,
 task, route metadata, simulated latency and estimated cost. It excludes prompts, answers
 and user IDs. Use non-sensitive project names. All local clients share the journal.
-Keep this demo on loopback because there is no authentication.
+Keep this gateway on loopback. Pair your browser to require API keys.
 
 The view covers 30 UTC calendar days including today. Older entries are removed on the
 next write. Filters update the totals, charts and list together. Cache hits count toward

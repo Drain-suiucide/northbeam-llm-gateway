@@ -82,6 +82,22 @@ function render(start = 0) {
     item.append(node('b', value));
     return item;
   }));
+  const usage = rows.map(r => r.usage).filter(Boolean);
+  const total = key => usage.reduce((n,u) => n + u[key], 0);
+  const first = usage.filter(u => u.first_token_ms != null);
+  const timed = usage.filter(u => u.generation_ns > 0);
+  const throughput = speed({output_tokens:timed.reduce((n,u) => n + u.output_tokens,0),
+    generation_ns:total('generation_ns')});
+  const stats = [['Measured requests', usage.length + ' / ' + n],
+    ['Input tokens', usage.length ? total('input_tokens').toLocaleString() : '—'],
+    ['Output tokens', usage.length ? total('output_tokens').toLocaleString() : '—'],
+    ['Generation rate', throughput],
+    ['Avg. first token', first.length ? Math.round(total('first_token_ms') / first.length) + ' ms' : '—']];
+  $('#tokenStats').replaceChildren(...stats.map(([label,value]) => {
+    const item = node('div',label);
+    item.append(node('b',value));
+    return item;
+  }));
   plot(rows, dates);
   $('#prev').disabled = start === 0;
   $('#next').disabled = start + size >= n;
@@ -131,6 +147,8 @@ function entry(r) {
   const trace = node('ol');
   trace.append(...r.trace.map(step => node('li', step)));
   body.append(node('b', r.region + ' · ' + r.reason), trace, node('code', 'ID ' + r.id));
+  if (r.usage) body.prepend(node('p', r.usage.input_tokens + ' in / ' + r.usage.output_tokens +
+    ' out · ' + speed(r.usage) + ' · First token ' + firstToken(r.usage)));
   detail.append(summary, body);
   return detail;
 }

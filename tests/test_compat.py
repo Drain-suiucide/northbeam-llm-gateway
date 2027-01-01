@@ -25,7 +25,7 @@ def test_completion_context_and_options(monkeypatch):
 
     def chat(model, task, prompt):
         calls.append(ollama.request_body(model, task, prompt, False))
-        return "reply"
+        return "reply", None
 
     monkeypatch.setattr(ollama, "chat", chat)
     assert [m["id"] for m in client.get("/v1/models").json()["data"]] == ["auto", small, large]
@@ -79,7 +79,7 @@ def test_sse_and_cached_replay(monkeypatch):
 
 
 def test_rules_and_manual_override(monkeypatch):
-    monkeypatch.setattr(ollama, "chat", lambda model, task, prompt: model)
+    monkeypatch.setattr(ollama, "chat", lambda model, task, prompt: (model, None))
     rules = client.get("/v1/routing").json()
     data = dict(model="auto", messages=[dict(role="user", content="Compare two options")])
     assert client.post(url, json=data).json()["model"] == large

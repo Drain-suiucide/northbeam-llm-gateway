@@ -21,6 +21,7 @@ class Completion(BaseModel):
     model: Literal["auto", "llama3.2:3b", "llama3.1:8b"]
     messages: list[Message] = Field(min_length=1)
     stream: bool = False
+    stream_options: dict[Literal["include_usage"], bool] | None = None
     temperature: float | None = Field(None, ge=0, le=2)
     top_p: float | None = Field(None, ge=0, le=1)
     max_tokens: int | None = Field(None, ge=1, le=4096)
@@ -74,10 +75,21 @@ def models(installed: list[str]) -> dict:
     }
 
 
+def counts(usage: dict | None) -> dict | None:
+    if not usage:
+        return None
+    return {
+        "prompt_tokens": usage["input_tokens"],
+        "completion_tokens": usage["output_tokens"],
+        "total_tokens": usage["input_tokens"] + usage["output_tokens"],
+    }
+
+
 def completion(result: GatewayResponse) -> dict:
     return {
         "id": "chatcmpl-" + result.request_id,
         "object": "chat.completion",
+        "usage": counts(result.usage.model_dump() if result.usage else None),
         "created": int(time()),
         "model": result.model,
         "choices": [
@@ -90,7 +102,7 @@ def completion(result: GatewayResponse) -> dict:
     }
 
 
-async def sse(events: AsyncIterator[dict]) -> AsyncIterator[str]:
+async def sse(events: AsyncIterator[dict], include_usage: bool = False) -> AsyncIterator[str]:
     base = {
         "id": "chatcmpl-" + uuid4().hex,
         "object": "chat.completion.chunk",
@@ -129,5 +141,13 @@ async def sse(events: AsyncIterator[dict]) -> AsyncIterator[str]:
             if event["result"]["cache_hit"]:
                 yield chunk({"content": event["result"]["answer"]})
             yield chunk({}, event["result"]["finish_reason"])
+            if include_usage:
+                summary = {
+                    **base,
+                    "model": model,
+                    "choices": [],
+                    "usage": counts(event["result"]["usage"]),
+                }
+                yield "data: " + json.dumps(summary) + "\n\n"
             yield "data: [DONE]\n\n"
             return

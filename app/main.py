@@ -2,17 +2,21 @@ import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from pathlib import Path
+from time import perf_counter
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from app import compat, journal, ollama, rules
+from app import access, compat, journal, ollama, rules
 from app.gateway import MODELS, execute, finish, prepare, stats
-from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse
+from app.schemas import DashboardStats, GatewayRequest, GatewayResponse, HealthResponse, Usage
 
-app = FastAPI(title="Northbeam LLM Gateway", version="0.1.0")
+app = FastAPI(
+    title="Northbeam LLM Gateway", version="0.1.0", dependencies=[Depends(access.authorize)]
+)
+app.include_router(access.router)
 BASE_DIR = Path(__file__).resolve().parent.parent
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")
 
@@ -52,7 +56,9 @@ async def completion(payload: compat.Completion | GatewayRequest):
         raise HTTPException(422, "Failure simulation requires demo mode.")
     try:
         if isinstance(payload, compat.Completion) and payload.stream:
-            return await stream_response(request, True)
+            return await stream_response(
+                request, True, bool((payload.stream_options or {}).get("include_usage"))
+            )
         result = await run_in_threadpool(execute, request)
         return compat.completion(result) if chat else result
     except ollama.LocalError as exc:
@@ -113,7 +119,9 @@ async def stream_completion(payload: GatewayRequest) -> StreamingResponse:
         raise HTTPException(503, str(exc)) from exc
 
 
-async def stream_response(payload: GatewayRequest, chat: bool) -> StreamingResponse:
+async def stream_response(
+    payload: GatewayRequest, chat: bool, include_usage: bool = False
+) -> StreamingResponse:
     plan = await run_in_threadpool(prepare, payload)
 
     async def events() -> AsyncGenerator[dict, None]:
@@ -127,13 +135,20 @@ async def stream_response(payload: GatewayRequest, chat: bool) -> StreamingRespo
                     model=attempt.selected, reason=attempt.reason, fallback=bool(attempt.failed)
                 )
                 parts: list[str] = []
+                metrics = None
+                first_ms = None
                 try:
                     async with aclosing(
                         ollama.stream_chat(attempt.selected, payload.task, attempt.inference)
                     ) as stream:
                         async for text in stream:
+                            if isinstance(text, Usage):
+                                metrics = text.model_copy(update={"first_token_ms": first_ms})
+                                continue
                             if not text:
                                 continue
+                            if not parts:
+                                first_ms = round((perf_counter() - plan.started) * 1000)
                             parts.append(text)
                             yield dict(delta=text)
                     answer = "".join(parts).strip()
@@ -147,13 +162,13 @@ async def stream_response(payload: GatewayRequest, chat: bool) -> StreamingRespo
         except ollama.LocalError as exc:
             yield dict(error=str(exc))
             return
-        result = await run_in_threadpool(finish, attempt, answer)
+        result = await run_in_threadpool(finish, attempt, answer, metrics)
         yield dict(result=result.model_dump())
 
     async def encode() -> AsyncIterator[str]:
         async with aclosing(events()) as source:
             if chat:
-                async for packet in compat.sse(source):
+                async for packet in compat.sse(source, include_usage):
                     yield packet
             else:
                 async for event in source:

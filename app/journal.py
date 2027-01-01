@@ -16,6 +16,8 @@ DAILY_BUDGET_CENTS = 500.0
 def connect() -> sqlite3.Connection:
     db = sqlite3.connect(DB)
     db.row_factory = sqlite3.Row
+    db.execute("""CREATE TABLE IF NOT EXISTS credentials (
+        hash TEXT PRIMARY KEY, kind TEXT, name TEXT, expires REAL, id TEXT, created TEXT)""")
     db.execute(
         "CREATE TABLE IF NOT EXISTS routing (id INTEGER PRIMARY KEY, settings TEXT NOT NULL)"
     )
@@ -24,6 +26,7 @@ def connect() -> sqlite3.Connection:
         region TEXT, reason TEXT, trace TEXT, cost REAL, latency INTEGER,
         hit INTEGER, fallback INTEGER, pii INTEGER)""")
     db.execute("CREATE INDEX IF NOT EXISTS requests_at ON requests(at)")
+    db.execute("CREATE TABLE IF NOT EXISTS usage (id TEXT PRIMARY KEY, metrics TEXT NOT NULL)")
     return db
 
 
@@ -53,6 +56,12 @@ def record(payload: GatewayRequest, result: GatewayResponse) -> GatewayResponse:
                 result.pii_detected,
             ),
         )
+        db.execute("DELETE FROM usage WHERE id NOT IN (SELECT id FROM requests)")
+        if result.usage:
+            db.execute(
+                "INSERT INTO usage VALUES (?,?)",
+                (result.request_id, result.usage.model_dump_json()),
+            )
         result.budget_remaining_cents = summary(db, now)["budget_remaining_cents"]
     return result
 
@@ -81,7 +90,14 @@ def today() -> dict[str, int | float]:
 def recent() -> list[dict[str, object]]:
     with closing(connect()) as db:
         rows = db.execute(
-            "SELECT * FROM requests WHERE at >= ? ORDER BY at DESC, rowid DESC",
+            "SELECT requests.*, usage.metrics FROM requests LEFT JOIN usage USING(id) WHERE at >= ? ORDER BY at DESC, requests.rowid DESC",
             (cutoff(datetime.now(UTC)),),
         )
-        return [dict(row) | {"trace": json.loads(row["trace"])} for row in rows]
+        results = []
+        for row in rows:
+            item = dict(row)
+            metrics = item.pop("metrics")
+            item["usage"] = json.loads(metrics) if metrics else None
+            item["trace"] = json.loads(item["trace"])
+            results.append(item)
+        return results

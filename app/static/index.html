@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Northbeam LLM Gateway</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script defer src="/static/app.js"></script>
   <script defer src="/static/rules.js"></script>
+  <script defer src="/static/access.js"></script>
   <script defer src="/static/activity.js"></script>
 </head>
 <body>
@@ -59,6 +61,9 @@
         <dt>Region</dt><dd id="region">—</dd>
         <dt>Reason</dt><dd id="reason">—</dd>
         <dt>Estimated cost</dt><dd id="cost-result">—</dd>
+        <dt>Tokens in / out</dt><dd id="tokens">-</dd>
+        <dt>Generation</dt><dd id="rate">-</dd>
+        <dt>First token</dt><dd id="first">-</dd>
         <dt>Latency</dt><dd id="latency">—</dd>
       </dl>
       <div id="extra" hidden>
@@ -85,6 +90,7 @@
   <p id="notice" role="status"></p>
   <div id="report" hidden>
     <div class="stats" id="totals"></div>
+    <div class="stats" id="tokenStats"></div>
     <div class="plots">
       <section><h2>Estimated spend</h2><div id="bars"></div><small id="range"></small></section>
       <section><h2>Requests by model</h2><div id="mix"></div></section>
@@ -130,6 +136,21 @@
       <span role="status" id="ruleStatus"></span>
     </div>
   </form>
+  <section id="access">
+    <h2>API keys</h2>
+    <div id="pairing" hidden>
+      <p>Run <code>uv run python -m app.access</code> in the project folder or <code>docker compose exec gateway python -m app.access</code> for Docker. Enter the one-time code within five minutes.</p>
+      <p>Pairing replaces the previous owner session and requires keys for external clients.</p>
+      <form id="pair"><label>One-time code<input type="password" autocomplete="off" required></label><button>Pair browser</button></form>
+    </div>
+    <div id="owner" hidden>
+      <p>Client keys allow inference and model discovery. Revoking a key blocks new requests immediately.</p>
+      <form id="issue"><label>Application name<input required maxlength="64" placeholder="Local editor"></label><button>Create key</button></form>
+      <div id="secret" hidden><label>Copy this key now. It cannot be shown again.<input readonly></label><button id="copyKey">Copy</button><button id="hideKey">Dismiss</button></div>
+      <div id="keyList"></div>
+    </div>
+    <p id="keyStatus" role="status"></p>
+  </section>
   <section class="transport"><h2>Chat Completions</h2>
     <p>Use this base URL in your local client. Select <code>auto</code> to apply the Answer rule.</p>
     <code id="baseUrl"></code>
